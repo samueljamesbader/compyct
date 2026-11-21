@@ -3,14 +3,17 @@ name = "compyct"
 version = "0.0.2"
 description = "Open-source semiconductor compact modelling"
 readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE.txt"]
 authors = [
     { name = "Samuel James Bader", email = "samuel.james.bader@gmail.com" }
 ]
 requires-python = ">=3.14,<3.15"
 dependencies = [
-    #"inspice[vacask]>=1.7.0.7",
+    "inspice[vacask]>=1.7.0.7",
     "inspice>=1.7.0.7",
-    "vacask"
+    "vacask",
+    "dotenv>=0.9.9",
 ]
 
 [project.scripts]
@@ -31,9 +34,7 @@ dev = [
 
 [tool.uv]
 # Path-based .pth for the editable InSpice install so Pylance can resolve it
-config-settings-package = {
-    inspice = { editable_mode = "compat" },
-}
+config-settings-package = { inspice = { editable_mode = "compat" } }
 
 [tool.uv.workspace]
 members = [
@@ -50,6 +51,11 @@ name = "vacask-wheels"
 url = "./wheelhouse/repaired"
 format = "flat"
 explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["src"]
+addopts = ["--doctest-modules"]
+doctest_optionflags = ["ELLIPSIS", "NORMALIZE_WHITESPACE"]
 
 [dependency-groups]
 dev = [

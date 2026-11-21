@@ -1,45 +1,111 @@
-"""Interactive VACASK backend for InSpice.
-
-Currently a stub that behaves exactly like InSpice's VACASK backend.
-
-Importing this module registers ``simulator='vacask_interactive'`` with ``Simulator.factory``.
-"""
-
+import contextlib
 import logging
+import os
+import tempfile
+from typing import TYPE_CHECKING, cast
+import weakref
+import platformdirs
+from pathlib import Path
 
-from InSpice.Spice.Simulator import Simulator
-from InSpice.Spice.Vacask.Simulation import VacaskSimulation
-from InSpice.Spice.Vacask.Simulator import VacaskSimulator
+from compyct.simulation.repeater import Repeater
+
+if TYPE_CHECKING:
+    from InSpice.Spice.Vacask.Simulation import VacaskSimulation
+    from InSpice.Spice.Vacask.Simulator import VacaskSimulator
 
 _module_logger = logging.getLogger(__name__)
 
 
-class VacaskInteractiveSimulation(VacaskSimulation):
 
-    _logger = _module_logger.getChild('VacaskInteractiveSimulation')
+class _VacaskPySetup():
+    def __init__(self):
+        vacask_super_run_dir =Path(\
+            os.environ.get("VACASK_RUN_DIR") or platformdirs.user_cache_dir("compyct"))
+        vacask_super_run_dir.mkdir(parents=True, exist_ok=True)
+        self._tmpdir = tempfile.TemporaryDirectory(dir=str(vacask_super_run_dir))
+        self.path = Path(self._tmpdir.name)
+        self._finalizer = weakref.finalize(self,self._tmpdir.cleanup)
 
-
-class VacaskInteractiveSimulator(VacaskSimulator):
-
-    _logger = _module_logger.getChild('VacaskInteractiveSimulator')
-
-    SIMULATOR = 'vacask_interactive'
-
-    def simulation(self, circuit, **kwargs):
-        return VacaskInteractiveSimulation(self, circuit, **kwargs)
-
-
-_original_factory = Simulator.factory.__func__
+        with contextlib.chdir(self.path):
+            import vacask 
+            vacask.simulator.setup()
 
 
-@classmethod
-def _factory(cls, *args, **kwargs):
-    if kwargs.get('simulator') == VacaskInteractiveSimulator.SIMULATOR:
-        kwargs.pop('simulator')
-        return VacaskInteractiveSimulator(*args, **kwargs)
-    return _original_factory(cls, *args, **kwargs)
+_vacaskpy_setup = None
+def get_vacaskpy_setup():
+    global _vacaskpy_setup
+    if _vacaskpy_setup is None: _vacaskpy_setup = _VacaskPySetup()
+    return _vacaskpy_setup
 
 
-if VacaskInteractiveSimulator.SIMULATOR not in Simulator.SIMULATORS:
-    Simulator.factory = _factory # type:ignore
-    Simulator.SIMULATORS += (VacaskInteractiveSimulator.SIMULATOR,) # type:ignore
+
+class VacaskRepeater(Repeater):
+
+    _logger = _module_logger.getChild('VacaskRepeater')
+
+    def __init__(self, simulation: VacaskSimulation):
+        self._tmp_dir = get_vacaskpy_setup().path
+
+        self._simulation=self.with_renamed_analyses_for_uniqueness(simulation)
+        simulator = cast('VacaskSimulator',simulation.simulator)
+        self._analyses = simulator._raw_analyses(self._simulation)
+
+        from vacask import (Status, ParserTables, Parser, # type: ignore
+                            OpenvafCompiler, Circuit, CommandInterpreter) # type: ignore
+        self._s = s = Status()
+        tab = self._tab = ParserTables("")
+        p = Parser(tab)
+        assert p.parseNetlistString(str(self._simulation), s), s.message()
+        assert tab.verify(s), s.message()
+        assert tab.processBehaviorals(0, s), s.message()
+        assert tab.writeEmbedded(0, s), s.message()
+
+        comp = OpenvafCompiler()
+        self._cir  = Circuit(tab, comp, s)
+        assert self._cir.isValid(), s.message()
+        self._interp = CommandInterpreter(tab, self._cir)
+        
+
+    def with_renamed_analyses_for_uniqueness(self,simulation):
+        # TODO
+        return simulation
+
+    def run_multi(self):
+        from vacask import InterpreterExitStatus # type: ignore
+        from InSpice.Spice.Vacask.RawFile import VacaskRawFile
+        with contextlib.chdir(self._tmp_dir):
+            rc = self._interp.run(status=self._s)
+        if not (rc == InterpreterExitStatus.EndReached): raise Exception(self._s.message())
+        raw_files={name + '.raw': analysis for name, analysis in self._analyses.items()}
+        results = {}
+        for raw_filename, analysis_parameters in raw_files.items():
+            raw_path = os.path.join(self._tmp_dir, raw_filename)
+            if not os.path.exists(raw_path):
+                raise RuntimeError(
+                    f"Expected raw file {raw_filename} not found. "
+                    f"Available: {os.listdir(self._tmp_dir)}")
+            with open(raw_path, 'rb') as f:
+                results[raw_filename.removesuffix(".raw")] = VacaskRawFile(
+                    f.read(), simulation=self._simulation, analysis_parameters=analysis_parameters)
+        return {k:v.to_analysis() for k, v in results.items()}
+
+
+    def alter_instance(self, instance:str, **alterations):
+        self._alter(instance, 'instance', **alterations)
+    def alter_model(self, model:str, **alterations):
+        self._alter(model, 'model', **alterations)
+        
+    def _alter(self, name:str, instance_or_model:str, **alterations):
+        from vacask import Value # type: ignore
+
+        setter,getter = (self._cir.setInstanceParameter, self._cir.instanceParameter)\
+                if instance_or_model == 'instance'\
+            else (self._cir.setModelParameter, self._cir.modelParameter)
+
+        for p,v in alterations.items():
+            if not setter(name, p, Value(v), self._s):
+                raise ValueError(f"Something went wrong setting {p} = {v}: {self._s.message()}")
+            if not getter(name, p)[0]: raise ValueError(f"Unspecified error while setting {p} = {v}")
+        
+
+

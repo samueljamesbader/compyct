@@ -62,7 +62,7 @@ class CadSpectSimulation(Simulation):
     def _translate_analysis(self, analysis):
         """Return Spectre lines for one InSpice analysis."""
         if isinstance(analysis, OperatingPointAnalysisParameters):
-            return ['op1 dc']
+            return [f"{analysis.name or 'op1'} dc"]
 
         if isinstance(analysis, DCAnalysisParameters):
             # InSpice/SPICE order: first sweep is innermost; Spectre nests outer sweeps around it
@@ -73,18 +73,21 @@ class CadSpectSimulation(Simulation):
                 start, stop, step = (format_spectre_value(p) for p in params[i + 1:i + 4])
                 target = 'param=temp' if src == 'temp' else f'dev={src} param=dc'
                 sweeps.append(f'{target} start={start} stop={stop} step={step}')
-            lines = [f'dc1 dc {sweeps[0]}']
+            name = analysis.name or 'dc1'
+            lines = [f'{name} dc {sweeps[0]}']
+            sw_prefix = f'{analysis.name}_sw' if analysis.name else 'sw'
             for n, sweep in enumerate(sweeps[1:], start=1):
-                lines = [f'sw{n} sweep {sweep} {{'] + ['  ' + l for l in lines] + ['}']
+                lines = [f'{sw_prefix}{n} sweep {sweep} {{'] + ['  ' + l for l in lines] + ['}']
             return lines
 
         if isinstance(analysis, ACAnalysisParameters):
-            return [f'ac1 ac start={format_spectre_value(analysis.start_frequency)} '
+            return [f"{analysis.name or 'ac1'} ac start="
+                    f'{format_spectre_value(analysis.start_frequency)} '
                     f'stop={format_spectre_value(analysis.stop_frequency)} '
                     f'{analysis.variation}={analysis.number_of_points}']
 
         if isinstance(analysis, TransientAnalysisParameters):
-            parts = ['tran1 tran',
+            parts = [f"{analysis.name or 'tran1'} tran",
                      f'step={format_spectre_value(analysis.step_time)}',
                      f'stop={format_spectre_value(analysis.end_time)}']
             if analysis.max_time is not None:
@@ -167,30 +170,31 @@ class CadSpectSimulator(Simulator):
     def simulation(self, circuit, **kwargs):
         return CadSpectSimulation(self, circuit, **kwargs)
 
-    def run(self, simulation, *args, **kwargs):
-        tmp_dir = tempfile.mkdtemp()
-        try:
-            input_filename = os.path.join(tmp_dir, 'input.scs')
-            raw_filename = os.path.join(tmp_dir, 'output.raw')
-            with open(input_filename, 'w') as f:
-                f.write(str(simulation))
+    # Skip straight to a run_multi implementation
+    #def run(self, simulation, *args, **kwargs):
+    #    tmp_dir = tempfile.mkdtemp()
+    #    try:
+    #        input_filename = os.path.join(tmp_dir, 'input.scs')
+    #        raw_filename = os.path.join(tmp_dir, 'output.raw')
+    #        with open(input_filename, 'w') as f:
+    #            f.write(str(simulation))
 
-            command = (self._cadspect_command, '-format', 'nutbin', '-raw', raw_filename,
-                       input_filename)
-            self._logger.info('Run {}'.format(' '.join(command)))
-            process = subprocess.run(command, capture_output=True, cwd=tmp_dir)
-            output = (process.stdout + process.stderr).decode('utf-8', errors='replace')
-            self._logger.info(os.linesep + output)
-            if process.returncode != 0:
-                raise RuntimeError(f"CadSpect exited with code {process.returncode}:\n{output}")
+    #        command = (self._cadspect_command, '-format', 'nutbin', '-raw', raw_filename,
+    #                   input_filename)
+    #        self._logger.info('Run {}'.format(' '.join(command)))
+    #        process = subprocess.run(command, capture_output=True, cwd=tmp_dir)
+    #        output = (process.stdout + process.stderr).decode('utf-8', errors='replace')
+    #        self._logger.info(os.linesep + output)
+    #        if process.returncode != 0:
+    #            raise RuntimeError(f"CadSpect exited with code {process.returncode}:\n{output}")
 
-            with open(raw_filename, 'rb') as f:
-                raw_file = VacaskRawFile(f.read())
-        finally:
-            shutil.rmtree(tmp_dir)
+    #        with open(raw_filename, 'rb') as f:
+    #            raw_file = VacaskRawFile(f.read())
+    #    finally:
+    #        shutil.rmtree(tmp_dir)
 
-        raw_file.simulation = simulation
-        return raw_file.to_analysis()
+    #    raw_file.simulation = simulation
+    #    return raw_file.to_analysis()
 
 
 _original_factory = Simulator.factory.__func__

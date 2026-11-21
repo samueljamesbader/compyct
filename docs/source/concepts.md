@@ -13,7 +13,7 @@ or it may be a fixed subcircuit.
 
 A `Model` is a description of how to simulate a DUT.
 It can be backed by e.g. a Verilog implementation, or a InSpice `SubCircuit` function.
-A `Model` has a `ParamSet` describing the values which can be tuned.
+A `Model` has a `ParamSchema` describing the values which can be tuned.
 
 An `Embedding` represents additional elements that may be present around the DUT
 for a given `TestBench` but are not considered part of the `DUT`/`Model` in general.

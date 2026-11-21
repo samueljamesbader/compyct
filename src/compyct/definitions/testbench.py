@@ -1,7 +1,9 @@
-from typing import TYPE_CHECKING, Optional, Self
+from typing import TYPE_CHECKING, Generic, Optional, Self, TypeVar
+
+
 
 if TYPE_CHECKING:
-    from InSpice.Spice.Netlist import Circuit
+    from compyct.util.inspice_util import Circuit
     from InSpice.Spice.Simulation import Simulation
 
 class BenchData: 
@@ -15,19 +17,34 @@ class NilEmbedding(Embedding):
         dut.add_to_circuit(circuit, netmap, model)
 
 class InstanceParams: pass 
+class XtorInstanceParams:
+    def norm_width(self) -> float|None: ...
 
 class Model:
-    def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str], iparams: InstanceParams) -> None:
+    def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str], iparams: ParamPatch) -> None:
         raise NotImplementedError("Model subclasses must implement add_to_circuit()")
 
 class DUT:
     def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], model: Model) -> None:
         raise NotImplementedError("DUT subclasses must implement add_to_circuit()")
 class PDUT(DUT):
-    def __init__(self, iparams: InstanceParams):
+    def __init__(self, iparams: ParamPatch):
         self.iparams = iparams
     def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], model: Model) -> None:
         model.add_to_circuit(circuit, netmap, self.iparams)
+class XtorDUT(PDUT):
+    def __init__(self, iparams: ParamPatch[XtorParamSchema]):
+        self.iparams = iparams
+    def norm_width(self) -> float|None:
+        return self.iparams.param_schema.norm_width(self.iparams)
+
+from compyct.definitions.param_schema import ParamSchema, ParamPatch
+class XtorParamSchema(ParamSchema):
+    def norm_width(self, patch: ParamPatch[Self]) -> float|None: ...
+#PS=TypeVar("PS",bound='XtorParamSchema',covariant=True)
+#class XtorParamPatch(ParamPatch,Generic[PS]):
+#    param_schema: XtorParamSchema
+#    def norm_width(self): return self.param_schema.norm_width(self)
 
 class TestBench:
     def __init__(self, name:str, embedding: Embedding=NilEmbedding()):
