@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+from types import CodeType
 from collections import UserDict
 from enum import Enum
 from pathlib import Path
@@ -5,7 +7,17 @@ from typing import Any, Generic, TypeVar, Union, Self
 
 class ParamPlace(Enum):
     MODEL = 1
-    INSTANCE =2
+    INSTANCE = 2
+
+@dataclass(slots=True, frozen=True)
+class ParamDef:
+    default: str
+    place: ParamPlace
+    lower: str|None
+    upper: str|None
+    exc: str|None
+    category: str|None
+
 
 class ParamSchema():
 
@@ -16,14 +28,13 @@ class ParamSchema():
         # direct features from model code
         self._pdict: dict[str,dict[str,Any]] = pdict
 
+        # Named derived-quantity expressions, see setup_expr/eval_expr
+        self._exprs: dict[str,tuple[CodeType,dict[str,float]]|None] = {}
+
 
         # Display units and overriden units
         from pint import DimensionalityError
         from compyct.util.numbers import get_ureg; ureg=get_ureg()
-        for p,v in self._disp_yaml.get("unit_overrides",{}).items(): self._pdict[p]['units']=v
-        for p,disp_units in self._disp_yaml.get('display_units',{}).items():
-            assert p in self._pdict, f"Display units provided for unknown parameter {p}"
-            self._pdict[p]['display_units']=disp_units
         for p in self._pdict:
             try:
                 units=self._pdict[p]['units']
@@ -40,7 +51,7 @@ class ParamSchema():
             self._pdict[p]['display_scale']=disp_scale
 
         # Categorization
-        self._cat_to_params: dict[str,list[str]] = self._disp_yaml.get('categories',{})
+        self._cat_to_params: dict[str,list[str]] = {}
         categorized_params=[p for k,v in self._cat_to_params.items() for p in v if k!='Uncategorized']
         #assert 'Uncategorized' not in self._cat_to_params, "Category 'Uncategorized' will be created, do not supply"
         uncategorized=list(sorted([p for p in self._pdict if p not in categorized_params]))
@@ -55,7 +66,7 @@ class ParamSchema():
                 self._pdict[p]['category']=cat
 
         # Irrelevancies
-        self._irrelevancies: dict[str,dict[str,list[str]]] = self._disp_yaml.get('irrelevancies',{})
+        self._irrelevancies: dict[str,dict[str,list[str]]] = {}
         for p,i in self._irrelevancies.items():
             assert p in self._pdict, f"Specified an irrelevancy using unknown controller param {p}"
             for v, p2s in list(i.items()):
@@ -170,6 +181,61 @@ class ParamSchema():
         step=np.abs(deets['default'])*.01
         return (lower,step,upper)
 
+    def setup_expr(self, name:str, expr:str|None):
+        """Register a named derived quantity, written as a Python expression over this schema's parameters.
+
+        This lets a schema define device-level quantities (e.g. a normalization width) from a string,
+        without building a subclass for each model.
+
+        Args:
+            name: Key the expression is stored under. Pass the same key to `eval_expr`.
+            expr: A Python expression (in `eval` mode, e.g. `'w*nf'`), or None. Every
+                non-builtin name in it must be a parameter of this schema. The defaults
+                for those parameters are recorded now, so `eval_expr` can fill in any
+                that a patch leaves out. If None, the quantity is marked as undefined for
+                this schema, and `eval_expr` returns None for it.
+
+        Example:
+            >>> ps = ParamSchema('xtor', {'w':  {'units': 'm', 'default': 1e-6},
+            ...                           'nf': {'units': '',  'default': 2}})
+            >>> ps.setup_expr('norm_width', 'w*nf')
+            >>> ps.eval_expr('norm_width', ps.mpp_())          # both from defaults
+            2e-06
+            >>> ps.eval_expr('norm_width', ps.mpp_(nf=4))      # nf from patch, w from default
+            4e-06
+            >>> ps.setup_expr('other', None)
+            >>> ps.eval_expr('other', ps.mpp_()) is None
+            True
+        """
+        if expr is not None:
+            from compyct.util.misc_util import get_required_variables
+            required_vars = get_required_variables(expr)
+            input_defaults = dict(self.get_defaults_patch(only_keys=required_vars))
+            self._exprs[name] = (compile(expr,'<string>','eval'),input_defaults)
+        else: self._exprs[name] = None
+    def eval_expr(self, name: str, patch: ParamPatch[Self]) -> float|None:
+        """Evaluate the expression registered under `name` with `setup_expr`, for a given patch.
+
+        Values in `patch` take priority. Any parameter the expression uses but `patch` leaves
+        out falls back to the default recorded by `setup_expr`. See `setup_expr` for an example.
+
+        Args:
+            name: Key the expression was registered under in `setup_expr`.
+            patch: Usually a partial patch of instance parameters.
+
+        Returns:
+            The value of the expression, or None if it was registered with `expr=None`.
+            Callers should treat None as "not available for this model".
+
+        Raises:
+            Exception: If nothing has been registered under `name`.
+        """
+        if name not in self._exprs: raise Exception("Need to run setup_expr before eval_expr.")
+        if (stored:=self._exprs[name]) is None: return None
+        expr, input_defaults = stored
+        eval_patch = input_defaults | dict(patch)
+        return eval(expr, globals={}, locals=eval_patch)
+
 PS=TypeVar("PS",bound='ParamSchema',covariant=True)
 PS2=TypeVar("PS2",bound='ParamSchema',covariant=True)
 class ParamPatch(UserDict,Generic[PS]):
@@ -229,7 +295,7 @@ class ParamPatch(UserDict,Generic[PS]):
 
     def __repr__(self):
         ndf=self.get_nondefault_values()
-        return f"<{self.param_schema.model}:"\
+        return f"<{self.param_schema.name}:"\
                     +",".join(f"{k}={ndf[k]}" for k in sorted(ndf) )\
                 +">"
 

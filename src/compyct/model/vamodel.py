@@ -1,24 +1,24 @@
-
-import csv
-import io
+import warnings
 from os import PathLike
 from pathlib import Path
 import types
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self, Type
 
 
 
 from compyct.definitions.param_schema import ParamPatch
 from compyct.definitions.testbench import Model
+from compyct.definitions.param_schema import ParamSchema
 
 if TYPE_CHECKING:
     from compyct.util.inspice_util import Circuit
     from compyct.definitions.param_schema import ParamSchema
     from InSpice.Spice.Spectre import SpectreContext
+    from compyct.util.misc_util import YAMLLike
 
-class VaModel(Model):
+class VaModel[PS: ParamSchema](Model):
     def __init__(self, model_name: str, model_type: str, vafile: Path, term_order: list[str],
-                 prefix: str, param_schema: ParamSchema):
+                 prefix: str, param_schema: PS, osdifile: Path|None):
         self.model_name = model_name
         self.model_type = model_type
         self.vafile = vafile
@@ -26,12 +26,12 @@ class VaModel(Model):
         self.prefix = prefix
         self.param_schema = param_schema
 
-        self._osdi_file = None
+        self._osdi_file = osdifile
         self._added_model_to_circuit = False
 
     @property
     def osdi_file(self) -> Path:
-        from compyct.model.osdi import get_confirmed_osdi_path
+        from compyct.model.osdi_compilation import get_confirmed_osdi_path
         if self._osdi_file is None:
             self._osdi_file = get_confirmed_osdi_path(self.vafile)
         return self._osdi_file
@@ -61,12 +61,9 @@ class VaModel(Model):
         if (preexisting:=circuit._models.get(self.model_name)):
             if getattr(preexisting,'parent_vamodel',None)!=id(self):
                 raise NameError(f"Model {self.model_name} already defined")
-        else: return
+            else: return
 
-        # Get the OSDI file path for this model at circuit construction time
-        # so we don't wait until netlisting if there's a verilog compilation issue
-        osdi_file=self.osdi_file
-
+        osdi_file = self.osdi_file
         # Build the InSpice Model for this model statement
         from InSpice.Spice.Netlist import DeviceModel
         class VaModelModel(DeviceModel):
@@ -80,7 +77,11 @@ class VaModel(Model):
                 from InSpice.Spice.Spectre import spectre_identifier
 
                 # This model requires the OSDI
-                if context is not None: context.register_osdi(osdi_file)
+                if context is not None:
+                    print(f"REGISTERING OSDI: {osdi_file}")
+                    context.register_osdi(osdi_file)
+                else:
+                    print("WHAT???")
 
                 # Form statement line
                 name = spectre_identifier(self._name)
@@ -90,90 +91,166 @@ class VaModel(Model):
         # Add the model to the Circuit
         circuit._models[self.model_name]=VaModelModel(self.model_name,self.model_type)
 
+    @classmethod
+    def from_va_file(cls, vapath: Path, ps_yaml: YAMLLike|None = None,
+                     prefix: str = "", ps_cls: type[PS]=ParamSchema, ps_kwargs: dict = {}) -> Self:
+        vams=VaModelSource(vapath=vapath, ps_yaml=ps_yaml)
+        ps=ps_cls(vams.model_type,vams.pdict, **ps_kwargs)
+        return cls(model_name=vams.model_type,model_type=vams.model_type, vafile=vams.vapath,
+                       term_order=vams.terminals, prefix=vams.prefix, param_schema=ps, osdifile=vams.osdi)
+        
+
+
+from compyct.definitions.testbench import Model, XtorParamSchema
+class XtorVaModel[PS: XtorParamSchema](VaModel):
+    @classmethod
+    def from_va_file(cls, vapath: Path, ps_yaml: YAMLLike|None = None,
+                     prefix: str = "", ps_cls: type[PS]=XtorParamSchema, ps_kwargs: dict = {}) -> Self:
+        return super().from_va_file(vapath=vapath, ps_yaml=ps_yaml,
+                             prefix=prefix, ps_cls=ps_cls, ps_kwargs=ps_kwargs)
+    
+
 class VaModelSource():
 
-    def __init__(self, vapath: PathLike, paramschema_yaml: PathLike|None = None, prefix: str = ""):
-        self._vapath: Path = Path(vapath)
-        self._model_type, pdict, self._terminals \
-            = self.read_info_from_cmc_va(vapath=vapath)
+    def __init__(self, vapath: Path, ps_yaml: YAMLLike|None = None, prefix: str = ""):
+        self.vapath: Path = Path(vapath)
+        self.model_type, self.pdict, self.terminals, self.osdi \
+            = self.read_info_from_osdi_and_va(vapath=vapath)
 
-        if paramschema_yaml is not None:
-            self.m
-                   
+        if ps_yaml is not None:
+            from compyct.util.misc_util import as_yaml_dict
+            yd=as_yaml_dict(ps_yaml)
+            for param, ps_info in yd.items():
+                if param not in self.pdict: raise ValueError(f"Unknown parameter {param} in {ps_yaml}")
+                else: self.pdict[param]|=ps_info
 
-        self._param_schema=ParamSchema(self._model_type,pdict=pdict)
-        self._prefix = prefix
+        #self._param_schema=ParamSchema(self.model_type, pdict=pdict)
+        self.prefix = prefix
 
-    def model(self, model_name: str,):
-        return VaModel(model_name=model_name,model_type=self._model_type, vafile=self._vapath,
-                       term_order=self._terminals, prefix=self._prefix, param_schema=self._param_schema)
+    #def model[MC: VaModel](self, model_cls: type[MC] =  VaModel) -> MC:
+    #    return model_cls(model_name=self._model_type,model_type=self._model_type, vafile=self._vapath,
+    #                   term_order=self._terminals, prefix=self._prefix, param_schema=self._param_schema)
+
+    @classmethod
+    def read_info_from_osdi_and_va(cls, vapath: Path, module_name: str|None = None)\
+            -> tuple[str,dict[str,Any],list[str], str] :
+        """ Read information from OSDI and direct from Verilog-A for the module.
+
+        For each parameter, this information will include the default value and bounds (and/or disallowed values),
+        keyed as 'default', 'lower', 'upper', 'exc'.  Those are all strings, no parsing performed, as read from 
+        Verilog-A.  It will also include the place (ParamPlace), the type (int|float|str) and the description (str),
+        as read from the OSDI.
+
+        If the file contains multiple modules, module_name must be specified to disambiguate.
+
+        Returns:
+            - the found module name (will match module_name if supplied and no exceptions raised)
+            - a dictionary of info for each parameter
+            - a list of terminal names in port order
+            - the OSDI path
+        """
+        from compyct.model.osdi_inspection import get_info_from_osdi
+        osdi_info_by_module=get_info_from_osdi(vapath)
+        if (module_name is None):
+            if len(osdi_info_by_module)>1:
+                raise Exception(f"Multiple modules found in OSDI for {vapath}."\
+                                "  Must disambiguate by supplying module_name.")
+            elif len(osdi_info_by_module)==0:
+                raise Exception(f"Did not find any module in OSDI for {vapath}")
+        if (module_name is not None):
+            if module_name not in osdi_info_by_module:
+                raise Exception(f"Did not find module '{module_name}' in OSDI for {str(vapath)}")
+        module_name = module_name or list(osdi_info_by_module.keys())[0]
+        param_info = osdi_info_by_module[module_name]['params']
+        _,deft_bnds_dict=cls.read_info_from_cmc_va(vapath=vapath, module_name=module_name)
+        for k,va_info_about_param in deft_bnds_dict.items():
+            if k not in param_info:
+                raise Exception(f"Read parameter {k} from {vapath} but did not find it in OSDI")
+            param_info[k]|={k:v for k,v in va_info_about_param.items() if k in ['default','lower','upper','exc']}
+        return module_name, param_info,\
+            osdi_info_by_module[module_name]['terminals'], osdi_info_by_module[module_name]['osdi']
+
 
     @staticmethod
-    def read_info_from_cmc_va(vapath:PathLike):
+    def read_info_from_cmc_va(vapath: PathLike, module_name:str|None = None) -> tuple[str,dict[str,dict[str,str]]]:
+        """ Read info directly from CMC-style Verilog-A that is not easily obtainable from OSDI.
+
+        The parameter list and units and descriptions of parameters can be read unambiguously from
+        a compiled OSDI representation of the Verilog model.  But the OSDI does not explicitly
+        provide defaults or bounds, so we attempt to parse that information from the Verilog directly.
+
+        This assumes a typical macro-based CMC format for parameter declarations, which is not guaranteed
+        (see e.g. lines 671-2308 of bsimsoi 101.0.0), but can provide a good starting point.  If it fails
+        for some parameters on a given Verilog-A file, the param_schema yaml can be used to gap-fill.
+
+        If the file contains multiple modules, module_name must be specified to disambiguate.
+
+        Returns:
+            - the found module name (will match module_name if supplied and no exceptions raised)
+            - a dictionary of the default and bounds for each parameter, each a string.  No parsing performed.
+        """
+        pdict:dict[str,dict[str,str]]={}
         with open(vapath,'r') as f:
-            # Collect the model parameter and instance parameter definition lines
-            # Tweak them slightly so they can be read by csv reader with the macro
-            # name as the first entry in each line (easier than trying to split
-            # by commas since descriptions may contain commas)
-            lines=[]
-            model_type=None
-            terminals=None
+            in_module = False
+            found_modules = []
             for l in (l.strip() for l in f):
-                l=l.replace('`P_CELSIUS0','273.15')
+                #l=l.replace('`P_CELSIUS0','273.15')
 
                 if l.startswith('module'):
-                    model_type=l.split()[1].split("(")[0]
-                    terminals=[x.strip() for x in l.split('(')[1].split(')')[0].split(',')]
+                    found_modules.append((model_type:=l.split()[1].split("(")[0]))
+                    if (module_name is None) or (module_name == model_type): in_module=True
+                if l.startswith('endmodule'):
+                    in_module=False
+                    if module_name is not None: break
 
-                if l.startswith("`MP") or l.startswith("`IP") or l.startswith("`BP"):
-                    assert l[-1]==')'
-        
-                    # Make the macro part another comma-separated part of the line
-                    macropart,rest=l[1:].split("(",maxsplit=1)
-                    l=macropart+","+rest
-        
-        
-                    if "$" in l:
-                        #print(l)
-                        depth=0
-                        for i,c in enumerate(l[l.find("$"):]):
-                            if c=="(": depth+=1
-                            if c==")": depth-=1
-                            if c=="," and depth==0: break
-                        l=l.replace(l[l.find("$"):][:i],"???")
-                    
-                    # Remove double-whitespace
-                    # (helps CSV reader when there's mixed quoting)
-                    lines.append(" ".join(l.split()).replace(", \"",",\""))
-            f=io.StringIO("\n".join(lines))
+                if in_module:
+                    if l.startswith("`MP") or l.startswith("`IP") or l.startswith("`BP"):
+                        assert l[-1]==')'
 
-            if (model_type is None) or (terminals is None):
-                raise Exception(f"Did not find model_type (module statement) in {str(vapath)}")
-        
-            pdict={}
-            for line in csv.reader(f):
-                match len(line):
-                   case 5:
-                       macro,name,default,units,desc=[x.strip() for x in line]
-                       pdict[name]=\
-                           {'macro':macro,'default':default,'units':units,'desc':desc[:-1].strip()}
-                   case 6:
-                       macro,name,default,units,exc,desc=[x.strip() for x in line]
-                       pdict[name]= \
-                           {'macro':macro,'default':default,'units':units,'exc':exc,'desc':desc[:-1].strip()}
-                   case 7:
-                       macro,name,default,units,lower,upper,desc=\
-                           [x.strip() for x in line]
-                       pdict[name]=\
-                           {'macro':macro,'default':default,'units':units,
-                            'desc':desc[:-1].strip(),'lower':lower,'upper':upper}
-                   case _: raise Exception("Can't read line, best guess is "+",".join(line))
+                        # Split "`MACRO(args)" into the macro name and the argument list
+                        macro,rest=l[1:].split("(",maxsplit=1)
+                        args=rest[:-1]
 
-        for p in pdict:
-            if pdict[p]['default'] in pdict:
-                pdict[p]['default']=pdict[pdict[p]['default']]['default']
+                        # Split the arguments on commas, except those nested
+                        # inside parentheses or quotation marks
+                        fields=[]
+                        depth,in_quotes,start=0,False,0
+                        for i,c in enumerate(args):
+                            if c=='"': in_quotes=not in_quotes
+                            elif in_quotes: continue
+                            elif c=="(": depth+=1
+                            elif c==")": depth-=1
+                            elif c=="," and depth==0:
+                                fields.append(args[start:i])
+                                start=i+1
+                        fields.append(args[start:])
 
-        return model_type, pdict, terminals
+                        # Strip whitespace from each field
+                        fields=[x.strip() for x in fields]
+
+                        match len(fields):
+                           case 4:
+                               name,default,units,desc=fields
+                               pdict[name]={'default':default}#,'units':units,'desc':desc}
+                           case 5:
+                               name,default,units,exc,desc=fields
+                               pdict[name]={'default':default,'exc':exc}#,'units':units,'desc':desc}
+                           case 6:
+                               name,default,units,lower,upper,desc=fields
+                               pdict[name]={'default':default,'lower':lower,'upper':upper}#,'units':units,'desc':desc}
+                           case _: warnings.warn(f"Can't read following line from {vapath}:\n{l}")
+
+            if (module_name is None):
+                if len(found_modules)>1:
+                    raise Exception(f"Multiple modules found in {vapath}."\
+                                    "  Must disambiguate by supplying module_name.")
+                elif len(found_modules)==0:
+                    raise Exception(f"Did not find any module statement in {vapath}")
+            if (module_name is not None):
+                if module_name not in found_modules:
+                    raise Exception(f"Did not find module '{module_name}' in {str(vapath)}")
+
+        return (module_name or found_modules[0]), pdict
 
     @staticmethod
     def read_paramschema_yaml(yamlfile:str|PathLike|dict, pre_pdict: dict|None = None,

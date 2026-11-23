@@ -19,7 +19,7 @@ module trivial_xtor(d,g,s,b);
     `IPRco(  w,     1e-6,         "m",    1e-6,    inf,    "Channel width" )
     `MPRco(  n,      1.5,          "",       1,    inf,    "Subthreshold ideality factor" )
     `MPRoz( cg,     1e-3,     "F/m^2",                     "Gate capacitance per area" )
-    `MPRoz( u0,        1, "m^2/(V.S)",                     "Low-field mobility" )
+    `MPRoz( u0,        1, "m^2/(V*S)",                     "Low-field mobility" )
     `MPRoz( vs,     1e+5,       "m/s",                     "Saturation velocity" )
     `MPRoz( vt0,     0.4,         "V",                     "Threshold voltage" )
     `MPRoz( ttrap,  1e-3,         "S",                     "Trap timescale" )

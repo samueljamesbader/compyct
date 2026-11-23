@@ -110,8 +110,8 @@ class DCIdVg(DCSweepTB):
                     biases: Mapping[str, str|float]=DEFAULT_MAPPING, pol='n'):
         super().__init__(name=name, sweep_plan=sweep_plan, biases=biases, sign = (-1 if pol=='p' else 1))
 
-    def quickplot_mpl(self, result_main: Optional[Result], result_ref: Optional[Result], ax=None):
-        return self._quickplot_mpl(result_main, result_ref, yscale='log', ax=ax)
+    def quickplot_mpl(self, result_main: Optional[Result], result_ref: Optional[Result], ax=None, normalize_y:bool=False):
+        return self._quickplot_mpl(result_main, result_ref, yscale='log', ax=ax, normalize_y=normalize_y)
 
 class DCIdVd(DCSweepTB):
     DEFAULT_MAPPING = {'g':'gate', 'd':'drain', 'b':'gnd', 's':'gnd'}
@@ -122,8 +122,8 @@ class DCIdVd(DCSweepTB):
                     biases: Mapping[str, str|float]=DEFAULT_MAPPING, pol='n'):
         super().__init__(name=name, sweep_plan=sweep_plan, biases=biases, sign = (-1 if pol=='p' else 1))
 
-    def quickplot_mpl(self, result_main: Optional[Result], result_ref: Optional[Result], ax=None):
-        return self._quickplot_mpl(result_main, result_ref, yscale='linear', ax=ax)
+    def quickplot_mpl(self, result_main: Optional[Result], result_ref: Optional[Result], ax=None, normalize_y:bool=False):
+        return self._quickplot_mpl(result_main, result_ref, yscale='linear', ax=ax, normalize_y=normalize_y)
 
 
     #def analyze_simulation_result#()
@@ -139,7 +139,7 @@ class DCIdVd(DCSweepTB):
 if __name__ == '__main__':
     from dotenv import load_dotenv; load_dotenv()
     from importlib import resources
-    from compyct.model.vamodel import VaModel
+    from compyct.model.vamodel import XtorVaModel
     from compyct.definitions.sweep import RectangularSweepPlan
     from compyct.definitions.testbench import PDUT, XtorDUT
     from compyct.simulation.repeater import Repeater
@@ -147,31 +147,31 @@ if __name__ == '__main__':
     from compyct.definitions.param_schema import ParamPatch
     from typing import Self
     with resources.as_file(resources.files("compyct.examples")/"trivial_xtor.va") as file_path: vapath=file_path
-    class TrivialXtorParamSchema(XtorParamSchema):
-        name = "trivial_xtor"
-        def norm_width(self,patch:ParamPatch[Self]): # type: ignore
-            return patch.filled()['w']
-    txps = TrivialXtorParamSchema('trivial_xtor',{'l':{'units':'m'},'w':{'units':'m','default':5e-6}})
-    txmod = VaModel('txtor','trivial_xtor',vafile=vapath,term_order=['d','g','s','b'],prefix='M',param_schema=txps)
+    #class TrivialXtorParamSchema(XtorParamSchema):
+    #    name = "trivial_xtor"
+    #    def norm_width(self,patch:ParamPatch[Self]): # type: ignore
+    #        return patch.filled()['w']
+    #txps = TrivialXtorParamSchema('trivial_xtor',{'l':{'units':'m'},'w':{'units':'m','default':5e-6}})
+
+    txmod = XtorVaModel.from_va_file(vapath=vapath, ps_kwargs=dict(norm_width_expr='w'))
+    dut=XtorDUT({'l':2e-6},ref=txmod)
+
+    #txmod = VaModel('txtor','trivial_xtor',vafile=vapath,term_order=['d','g','s','b'],prefix='M',param_schema=txps)
 
     
     dcidvg=DCIdVg("IdVg",RectangularSweepPlan(slice(0, 1,.1),[.05,1]))
-    #print(dciv.get_simulation(PDUT({'l':2e-6}),txm))
-    dut=XtorDUT(txps.mpp_(**{'l':2e-6}))
-    sim=dcidvg.get_simulation(dut,txmod)
+    sim=dcidvg.get_simulation(dut,txmod) #print(sim)
     repeater=Repeater.get_repeater(sim)
     raw_result=repeater.run_multi()
     result=dcidvg.process_raw_simulation_result(raw_result=raw_result,dut=dut)
-    dcidvg.quickplot_mpl(result_main=result,result_ref=None)
+    dcidvg.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
 
     dcidvd=DCIdVd("IdVd",RectangularSweepPlan(slice(0,1,.1),[0,.2,.4,.6,.8,1]))
-    #print(dciv.get_simulation(PDUT({'l':2e-6}),txm))
-    dut=XtorDUT(txps.mpp_(**{'l':2e-6}))
     sim=dcidvd.get_simulation(dut,txmod)
     repeater=Repeater.get_repeater(sim)
     raw_result=repeater.run_multi()
     result=dcidvd.process_raw_simulation_result(raw_result=raw_result,dut=dut)
-    dcidvd.quickplot_mpl(result_main=result,result_ref=None)
+    dcidvd.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
 
 
 
