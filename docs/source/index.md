@@ -19,4 +19,5 @@ environment and building these docs.
 
 concepts
 developers
+API Reference <api/compyct>
 ```

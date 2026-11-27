@@ -183,9 +183,10 @@ class SingleNonUniformSweep(SingleSweep):
     def to_numpy(self) -> NDArray[np.float64]:
         """Return a copy of the sweep values as a float64 array."""
         return self._values.copy()
-type SingleNonUniformSweepLike = SingleNonUniformSweep | Sequence[float] | NDArray[np.float64]
 
-type SingleSweepLike = SingleUniformSweepLike | SingleNonUniformSweepLike
+if TYPE_CHECKING:
+    type SingleNonUniformSweepLike = SingleNonUniformSweep | Sequence[float] | NDArray[np.float64]
+    type SingleSweepLike = SingleUniformSweepLike | SingleNonUniformSweepLike
 
 class SweepPlan:
     """Base class for a two-level sweep: an inner sweep for each outer value.

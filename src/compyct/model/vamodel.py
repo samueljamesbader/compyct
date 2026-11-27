@@ -103,6 +103,7 @@ class VaModel[PS: ParamSchema](Model):
 
 from compyct.definitions.testbench import Model, XtorParamSchema
 class XtorVaModel[PS: XtorParamSchema](VaModel):
+    """VaModel, but type-annotated for XtorParamSchema"""
     @classmethod
     def from_va_file(cls, vapath: Path, ps_yaml: YAMLLike|None = None,
                      prefix: str = "", ps_cls: type[PS]=XtorParamSchema, ps_kwargs: dict = {}) -> Self:
@@ -116,11 +117,12 @@ class VaModelSource():
         self.vapath: Path = Path(vapath)
         self.model_type, self.pdict, self.terminals, self.osdi \
             = self.read_info_from_osdi_and_va(vapath=vapath)
+        self.pdict['$mfactor']['default'] = 1
 
         if ps_yaml is not None:
             from compyct.util.misc_util import as_yaml_dict
             yd=as_yaml_dict(ps_yaml)
-            for param, ps_info in yd.items():
+            for param, ps_info in yd['params'].items():
                 if param not in self.pdict: raise ValueError(f"Unknown parameter {param} in {ps_yaml}")
                 else: self.pdict[param]|=ps_info
 
@@ -137,7 +139,7 @@ class VaModelSource():
         """ Read information from OSDI and direct from Verilog-A for the module.
 
         For each parameter, this information will include the default value and bounds (and/or disallowed values),
-        keyed as 'default', 'lower', 'upper', 'exc'.  Those are all strings, no parsing performed, as read from 
+        keyed as 'default_expr', 'lower', 'upper', 'exc'.  Those are all strings, no parsing performed, as read from 
         Verilog-A.  It will also include the place (ParamPlace), the type (int|float|str) and the description (str),
         as read from the OSDI.
 
@@ -166,7 +168,7 @@ class VaModelSource():
         for k,va_info_about_param in deft_bnds_dict.items():
             if k not in param_info:
                 raise Exception(f"Read parameter {k} from {vapath} but did not find it in OSDI")
-            param_info[k]|={k:v for k,v in va_info_about_param.items() if k in ['default','lower','upper','exc']}
+            param_info[k]|={k:v for k,v in va_info_about_param.items() if k in ['default_expr','lower','upper','exc']}
         return module_name, param_info,\
             osdi_info_by_module[module_name]['terminals'], osdi_info_by_module[module_name]['osdi']
 
@@ -187,7 +189,7 @@ class VaModelSource():
 
         Returns:
             - the found module name (will match module_name if supplied and no exceptions raised)
-            - a dictionary of the default and bounds for each parameter, each a string.  No parsing performed.
+            - a dictionary of the default_expr and bounds for each parameter, each a string.  No parsing performed.
         """
         pdict:dict[str,dict[str,str]]={}
         with open(vapath,'r') as f:
@@ -231,13 +233,13 @@ class VaModelSource():
                         match len(fields):
                            case 4:
                                name,default,units,desc=fields
-                               pdict[name]={'default':default}#,'units':units,'desc':desc}
+                               pdict[name]={'default_expr':default}#,'units':units,'desc':desc}
                            case 5:
                                name,default,units,exc,desc=fields
-                               pdict[name]={'default':default,'exc':exc}#,'units':units,'desc':desc}
+                               pdict[name]={'default_expr':default,'exc':exc}#,'units':units,'desc':desc}
                            case 6:
                                name,default,units,lower,upper,desc=fields
-                               pdict[name]={'default':default,'lower':lower,'upper':upper}#,'units':units,'desc':desc}
+                               pdict[name]={'default_expr':default,'lower':lower,'upper':upper}#,'units':units,'desc':desc}
                            case _: warnings.warn(f"Can't read following line from {vapath}:\n{l}")
 
             if (module_name is None):
@@ -252,39 +254,39 @@ class VaModelSource():
 
         return (module_name or found_modules[0]), pdict
 
-    @staticmethod
-    def read_paramschema_yaml(yamlfile:str|PathLike|dict, pre_pdict: dict|None = None,
-                              pre_model_type: str|None = None, pre_terminals: list[str]|None = None):
+    #@staticmethod
+    #def read_paramschema_yaml(yamlfile:str|PathLike|dict, pre_pdict: dict|None = None,
+    #                          pre_model_type: str|None = None, pre_terminals: list[str]|None = None):
 
-        # Handle possible values of yamlfile to produce yamldict
-        import yaml
-        if isinstance(yamlfile,str) and (yamlfile.endswith(".yaml") or yamlfile.endswith(".yml")):
-            yamlfile=Path(yamlfile)
-        if isinstance(yamlfile,PathLike):
-            with open(yamlfile,'r') as f: yamldict=yaml.safe_load(f) or {}
-        elif isinstance(yamlfile,str):    yamldict=yaml.safe_load(yamlfile)
-        elif isinstance(yamlfile,dict):   yamldict=yamlfile or {}
-        else: raise ValueError("yamlfile must be a Path (or str) to a .yaml/.yml,"\
-                               " or a yaml string, or a pre-processed yaml dict")
-        if not isinstance(yamldict,dict):
-            raise ValueError(f"Invalid paramschema yaml file/string: {str(yamlfile)}")
+    #    # Handle possible values of yamlfile to produce yamldict
+    #    import yaml
+    #    if isinstance(yamlfile,str) and (yamlfile.endswith(".yaml") or yamlfile.endswith(".yml")):
+    #        yamlfile=Path(yamlfile)
+    #    if isinstance(yamlfile,PathLike):
+    #        with open(yamlfile,'r') as f: yamldict=yaml.safe_load(f) or {}
+    #    elif isinstance(yamlfile,str):    yamldict=yaml.safe_load(yamlfile)
+    #    elif isinstance(yamlfile,dict):   yamldict=yamlfile or {}
+    #    else: raise ValueError("yamlfile must be a Path (or str) to a .yaml/.yml,"\
+    #                           " or a yaml string, or a pre-processed yaml dict")
+    #    if not isinstance(yamldict,dict):
+    #        raise ValueError(f"Invalid paramschema yaml file/string: {str(yamlfile)}")
 
-        # Handle other pre-supplied args
-        pdict = pre_pdict or {}
+    #    # Handle other pre-supplied args
+    #    pdict = pre_pdict or {}
 
-        # Override terminals with values from yaml if provided
-        terminals = yamldict.get('terminals',pre_terminals)
-        if not( isinstance(terminals,list) and all(isinstance(x,str) for x in terminals)):
-            raise ValueError(f"Expected list of strings for terminals, got: {terminals}")
-        
-        # Override model_type with values from yaml if provided
-        model_type = yamldict.get('model_type',pre_model_type)
-        if not( isinstance(model_type,str)):
-            raise ValueError(f"Expected string model type, got {model_type}")
+    #    # Override terminals with values from yaml if provided
+    #    terminals = yamldict.get('terminals',pre_terminals)
+    #    if not( isinstance(terminals,list) and all(isinstance(x,str) for x in terminals)):
+    #        raise ValueError(f"Expected list of strings for terminals, got: {terminals}")
+    #    
+    #    # Override model_type with values from yaml if provided
+    #    model_type = yamldict.get('model_type',pre_model_type)
+    #    if not( isinstance(model_type,str)):
+    #        raise ValueError(f"Expected string model type, got {model_type}")
 
-        # Override pdict with values from yaml
-        pdict_yaml = yamldict.get('params',{})
-        for p,pinfo in pdict_yaml.items():
-            pdict[p] = pdict.get(p,{}) | pinfo
+    #    # Override pdict with values from yaml
+    #    pdict_yaml = yamldict.get('params',{})
+    #    for p,pinfo in pdict_yaml.items():
+    #        pdict[p] = pdict.get(p,{}) | pinfo
 
-        return model_type, pdict, terminals
+    #    return model_type, pdict, terminals

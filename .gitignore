@@ -79,6 +79,8 @@ instance/
 
 # Sphinx documentation
 docs/_build/
+# Autosummary-generated API stub pages (regenerated on every docs build)
+docs/source/api/
 
 # PyBuilder
 .pybuilder/

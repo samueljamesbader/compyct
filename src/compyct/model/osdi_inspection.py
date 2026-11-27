@@ -54,7 +54,7 @@ def get_info_from_osdi(vafile: Path) -> dict[str, dict[str, Any]]:
 
     Returns a dict keyed by module name; each value is a dict with
       'terminals': list of terminal names, in port order
-      'params':    {name: {'place': ParamPlace, 'param_type': float|int|str,
+      'params':    {name: {'place': ParamPlace, 'dtype': float|int|str,
                            'units': str, 'description': str}}
       'opvars':    {name: {'opvar_type': float|int|str, 'units': str, 'description': str}}
       'osdi': Path to the OSDI file
@@ -94,9 +94,9 @@ def read_osdi_file(osdi_path: Path) -> dict[str, dict[str, Any]]:
             info = {'units': s(p.units), 'description': s(p.description)}
             kind = p.flags & PARA_KIND_MASK
             if kind == PARA_KIND_MODEL:
-                params[name] = {'place': ParamPlace.MODEL, 'param_type': typ, **info}
+                params[name] = {'place': ParamPlace.MODEL, 'dtype': typ, **info}
             elif kind == PARA_KIND_INST:
-                params[name] = {'place': ParamPlace.INSTANCE, 'param_type': typ, **info}
+                params[name] = {'place': ParamPlace.INSTANCE, 'dtype': typ, **info}
             elif kind == PARA_KIND_OPVAR:
                 opvars[name] = {'opvar_type': typ, **info}
             else:

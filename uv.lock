@@ -216,7 +216,10 @@ version = "0.0.2"
 source = { editable = "." }
 dependencies = [
     { name = "dotenv" },
+    { name = "frozendict" },
     { name = "inspice", extra = ["vacask"] },
+    { name = "pint" },
+    { name = "platformdirs" },
     { name = "vacask" },
 ]
 
@@ -225,6 +228,7 @@ dev = [
     { name = "furo" },
     { name = "inspice", extra = ["dev"] },
     { name = "myst-parser" },
+    { name = "pytest" },
     { name = "rust-just" },
     { name = "sphinx" },
 ]
@@ -237,11 +241,15 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "dotenv", specifier = ">=0.9.9" },
+    { name = "frozendict", specifier = ">=2.5.1" },
     { name = "furo", marker = "extra == 'dev'", specifier = ">=2025.12.19,<2026" },
     { name = "inspice", editable = "packages/InSpice" },
     { name = "inspice", extras = ["dev"], marker = "extra == 'dev'", editable = "packages/InSpice" },
     { name = "inspice", extras = ["vacask"], editable = "packages/InSpice" },
     { name = "myst-parser", marker = "extra == 'dev'", specifier = ">=5.1.0" },
+    { name = "pint", specifier = ">=0.26.2" },
+    { name = "platformdirs", specifier = ">=4.14.3" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.2.0" },
     { name = "rust-just", marker = "extra == 'dev'", specifier = ">=1.59.0" },
     { name = "sphinx", marker = "extra == 'dev'", specifier = ">=9.2.0" },
     { name = "vacask", index = "file:///home/coding/Compyct_linux/wheelhouse/repaired" },
@@ -433,6 +441,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/f3/42/8fa0741e08ae16be66a0d2e6d67f918fa0f2961bad70ccef84f9af0767cc/fonttools-4.68.0-cp314-cp314t-win_amd64.whl", hash = "sha256:e80ac66627a01698675ce6e98d90ea9817d1e06644129ec8b0093f66ff1cbeac", size = 2567666, upload-time = "2026-10-27T16:29:40.081Z" },
     { url = "https://files.pythonhosted.org/packages/13/2f/b73cf496570e8d2c66a6099f825505283ef8e944bd588e0b63036d6b2412/fonttools-4.68.0-cp314-cp314t-win_arm64.whl", hash = "sha256:83bd3d558c15f4e1d87b8f3fcfb337c2bce63c7e5c05212abc8fdcf15e216c54", size = 2532338, upload-time = "2026-10-27T16:29:42.073Z" },
     { url = "https://files.pythonhosted.org/packages/35/74/4ea331ecc65ba05a58b1e4e8ccd604c8a15565f876dfbf93fc2a2ea2e22b/fonttools-4.68.0-py3-none-any.whl", hash = "sha256:d76f8fdcb6936f5e1045a0c9dd721a4bf11112e60d1e243bfa1d39f06a8b3104", size = 1248357, upload-time = "2026-10-27T16:30:24.389Z" },
+]
+
+[[package]]
+name = "frozendict"
+version = "2.5.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ed/45/7335e29396dde7c9ec00c4758c46bb7d4a9f07ca0a351ae58b814ca6b6a4/frozendict-2.5.1.tar.gz", hash = "sha256:b79b0c133220c5976ff05b8bfe3c1215119caa6255f477a309151fd5e2c2c0c3", size = 337443, upload-time = "2026-10-30T20:37:01.879Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/60/98/0902e074fb777b4064594a3a18773a50d661dbb8d73b7487fdf63ba088cc/frozendict-2.5.1-py3-none-any.whl", hash = "sha256:b6e602e286b912beca1e12615f50eda6c74646b440c8cfde34221adee6c98c5e", size = 18055, upload-time = "2026-10-30T20:37:00.614Z" },
 ]
 
 [[package]]

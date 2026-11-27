@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Generic, Optional, Self, TypeVar
 if TYPE_CHECKING:
     from compyct.util.inspice_util import Circuit
     from InSpice.Spice.Simulation import Simulation
+    from compyct.definitions.param_schema import ParamSchema, ParamPatch, ParamPatchLike
 
 class BenchData: 
     dut: DUT
@@ -33,7 +34,7 @@ class DUT:
     
 class PDUT[PS: ParamSchema](DUT):
     iparams: ParamPatch[PS]
-    def __init__(self, iparams: ParamPatch|dict, ref:ParamSchema|Model|None=None):
+    def __init__(self, iparams: ParamPatchLike, ref:ParamSchema|Model|None=None):
         """A parameterized DUT.
 
         A parameterized DUT is defined by its instance parameters in the form of a ParamPatch.

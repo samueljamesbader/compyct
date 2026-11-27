@@ -1,7 +1,7 @@
-from compyct.paramsets import CMCParamSchema, spicenum_to_float
+#from compyct.paramsets import CMCParamSchema, spicenum_to_float
 import numpy as np
 
-class TrivialXtorParamSchema(CMCParamSchema):
+class TrivialXtorParamSchema():#CMCParamSchema):
     terminals=['d','g','s','b']
     def __init__(self,**kwargs):
         super().__init__(vaname='trivial_xtor.va',**kwargs)
