@@ -28,6 +28,7 @@ from functools import wraps
 from types import CodeType
 from enum import Enum
 from typing import Any, Collection, Literal, Mapping, Self, cast, overload
+import weakref
 
 class ParamPlace(Enum):
     """Indicate where a parameter's value applies.
@@ -491,6 +492,12 @@ class ParamSchema():
         eval_patch = input_defaults | dict(patch)
         return eval(expr, globals={}, locals=eval_patch)
 
+class _TypedDictView[dtype: float|int|str]:
+    """Typed view of a varied-dtype value mapping for a specific dtype."""
+    def __init__(self, d: Mapping[str,float|int|str]): self._d=weakref.ref(d)
+    def __getitem__(self, key: str) -> dtype:
+        assert (d:=self._d()) is not None, "ParamPatch has been garbage collected"
+        return d[key] # type: ignore
 
 from frozendict import frozendict # Can remove in Python 3.15
 class ParamPatch[PS:ParamSchema](frozendict[str, float|int|str]):
@@ -509,12 +516,25 @@ class ParamPatch[PS:ParamSchema](frozendict[str, float|int|str]):
         {'length': 3e-06}
         >>> dict(patch.filled())
         {'length': 2e-06, 'nf': 2}
+        >>> patch.f["length"]
+        2e-06
+        >>> patch.i["nf"]
+        2
     """
 
-    __slots__ = ('param_schema',)
+    __slots__ = ('param_schema','f','i','s','__weakref__')
 
     param_schema: PS
     """The parameter schema associated with this patch."""
+
+    f: _TypedDictView[float]
+    """Convenience: patch.f[param]=patch[param], typed-annotated as a float (not dynamically checked)."""
+
+    i: _TypedDictView[int]
+    """Convenience: patch.i[param]=patch[param], typed-annotated as an int (not dynamically checked)."""
+
+    s: _TypedDictView[str]
+    """Convenience: patch.s[param]=patch[param], typed-annotated as a str (not dynamically checked)."""
 
     def __new__(cls, param_schema:PS, *args, **kwargs):
         """Create a patch, validating parameter names and value types.
@@ -529,6 +549,9 @@ class ParamPatch[PS:ParamSchema](frozendict[str, float|int|str]):
         """
         self = super().__new__(cls, *args, **kwargs)
         object.__setattr__(self,'param_schema',param_schema)
+        object.__setattr__(self,'f',_TypedDictView(self))
+        object.__setattr__(self,'i',_TypedDictView(self))
+        object.__setattr__(self,'s',_TypedDictView(self))
         for k,v in self.items():
             if k not in param_schema:
                 raise ValueError(f"Unknown parameter {k}")
@@ -540,6 +563,9 @@ class ParamPatch[PS:ParamSchema](frozendict[str, float|int|str]):
     def __getitem__(self, key:str) -> float|int|str:
         """Return an explicit value (or fall back to its schema default).
 
+        Note: if you know the type of the parameter, you can use the corresponding
+        typed view (f, i, or s) for convenience, see class-level docstring.
+
         Example:
             >>> schema = ParamSchema("device", {
             ...     "length": {"default": 1e-6},
@@ -550,6 +576,8 @@ class ParamPatch[PS:ParamSchema](frozendict[str, float|int|str]):
             3e-06
             >>> patch["width"]
             6e-06
+            >>> patch.f["length"]
+            3e-06
         """
         if key not in self:
             return self.param_schema.get_default(key,self)
