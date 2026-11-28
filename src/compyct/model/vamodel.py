@@ -153,7 +153,7 @@ class VaModelSource():
 
     @classmethod
     def read_info_from_osdi_and_va(cls, vapath: Path, module_name: str|None = None)\
-            -> tuple[str,dict[str,Any],list[str], str] :
+            -> tuple[str,dict[str,Any],list[str], Path] :
         """ Read information from OSDI and direct from Verilog-A for the module.
 
         For each parameter, this information will include the default value and bounds (and/or disallowed values),
