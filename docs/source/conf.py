@@ -3,6 +3,9 @@
 # For the full list of built-in configuration values, see the documentation:
 # https://www.sphinx-doc.org/en/master/usage/configuration.html
 
+import inspect
+from pathlib import Path
+
 # -- Project information -----------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
 
@@ -55,3 +58,18 @@ napoleon_numpy_docstring = False
 
 html_theme = 'furo'
 html_static_path = ['_static']
+
+
+def record_autodoc_dependencies(app, what, name, obj, options, lines):
+	"""Rebuild autodoc pages when their Python source files change."""
+	try:
+		filename = inspect.getsourcefile(obj) or inspect.getfile(obj)
+	except (TypeError, OSError):
+		return
+
+	if filename and Path(filename).is_file():
+		app.env.note_dependency(filename)
+
+
+def setup(app):
+	app.connect('autodoc-process-docstring', record_autodoc_dependencies)

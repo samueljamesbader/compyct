@@ -1,0 +1,1 @@
+"""Core definitions of major components."""

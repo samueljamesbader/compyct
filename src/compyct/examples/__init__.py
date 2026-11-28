@@ -1,0 +1,1 @@
+"""Example usages, plus trivial implementations for testing."""

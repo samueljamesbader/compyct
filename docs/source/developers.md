@@ -56,6 +56,15 @@ This runs the Sphinx HTML builder
 (`uv run sphinx-build -b html docs/source docs/build/html`). Open
 `docs/build/html/index.html` to view the generated site.
 
+Sphinx only rebuilds files it detects as changed, so a plain `just docs` can
+miss warnings from files it decides to skip. For a full rebuild (e.g. to see
+every warning, or after changing `conf.py`), delete the previous build output
+and the generated API stub pages first:
+
+```console
+uv run just docs-clean
+```
+
 ## Project layout
 
 - `src/compyct/` contains the Python package.

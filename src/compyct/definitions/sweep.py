@@ -189,12 +189,10 @@ if TYPE_CHECKING:
     type SingleSweepLike = SingleUniformSweepLike | SingleNonUniformSweepLike
 
 class SweepPlan:
-    """Base class for a two-level sweep: an inner sweep for each outer value.
-
-    Attributes:
-        outer_vals: The outer-variable values, in iteration order.
-    """
-    outer_vals:Sequence[float]
+    """Base class for a two-level sweep: an inner sweep for each outer value."""
+    
+    outer_vals: Sequence[float]
+    """The outer-variable values, in iteration order."""
 
     def iter_sweeps(self) -> Iterator[tuple[float, SingleSweep]]:
         """Yield ``(outer_val, inner_sweep)`` pairs."""

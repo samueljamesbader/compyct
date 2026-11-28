@@ -52,12 +52,13 @@ def get_info_from_osdi(vafile: Path) -> dict[str, dict[str, Any]]:
     OSDI 0.4 and 0.5 only append members to the module descriptor, so reading the leading
     fields and stepping through OSDI_DESCRIPTORS by OSDI_DESCRIPTOR_SIZE works for both.
 
-    Returns a dict keyed by module name; each value is a dict with
-      'terminals': list of terminal names, in port order
-      'params':    {name: {'place': ParamPlace, 'dtype': float|int|str,
-                           'units': str, 'description': str}}
-      'opvars':    {name: {'opvar_type': float|int|str, 'units': str, 'description': str}}
-      'osdi': Path to the OSDI file
+    Returns a dict keyed by module name; each value is a dict with:
+
+        - ``terminals``: list of terminal names, in port order
+        - ``params``: dict of ``{name: {'place': ParamPlace, 'dtype': float|int|str, 'units': str, 'description': str}}``
+        - ``opvars``: dict of ``{name: {'opvar_type': float|int|str, 'units': str, 'description': str}}``
+        - ``osdi``: path to the OSDI file
+
     Names are as declared in the Verilog-A (aliases are not included).
     Defaults and bounds are not part of the OSDI descriptor, so they are not reported.
     """
