@@ -119,6 +119,24 @@ class VaModelSource():
             = self.read_info_from_osdi_and_va(vapath=vapath)
         self.pdict['$mfactor']['default'] = 1
 
+        from compyct.util.numbers import strnum2flt
+        for name, info in self.pdict.items():
+            for bound in ('lower', 'upper', 'exc'):
+                value = info.get(bound)
+                try:
+                    if value is None: continue
+                    if info['dtype'] is int:
+                        info[bound] = None if value in ('inf', '-inf') else int(value) # No integer representation
+                    elif info['dtype'] is float:
+                        info[bound] = strnum2flt(value)
+                    elif info['dtype'] is str:
+                        raise NotImplementedError("Unclear how to handle string parameter bounds")
+                    else: raise NotImplementedError(f"Unknown type {info['dtype']}. ")
+                except ValueError as e:
+                    raise NotImplementedError(f"For now, bounds must be specified as literal values. "\
+                                              f"Verilog allows bounds to be expressions; Compyct does not yet. "\
+                                              f"Trouble with parameter {name}, {bound} = {value}")
+
         if ps_yaml is not None:
             from compyct.util.misc_util import as_yaml_dict
             yd=as_yaml_dict(ps_yaml)

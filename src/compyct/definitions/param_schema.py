@@ -1,8 +1,12 @@
-"""Parameter metadata, defaults, and immutable parameter patches.
+"""Parameter schemas and immutable parameter-value patches.
 
-A `ParamSchema` defines a set of parameters (e.g. bounds, defaults, units, categories).
+A :class:`ParamSchema` describes a set of model parameters, including their
+types, defaults, units, and display metadata. Defaults may be literal values or
+expressions evaluated in terms of other parameters.
 
-A `ParamPatch` represents a (potentially partial) set of parameter values (for a particular `ParamSchema`).
+A :class:`ParamPatch` is an immutable, possibly partial mapping of values
+associated with one schema. Patches can be completed with defaults, combined,
+or translated between related schemas.
 
 Example:
     >>> schema = ParamSchema("device", {
@@ -11,10 +15,10 @@ Example:
     ... })
     >>> schema.get_default("length", {})
     1e-06
-    >>> dict(schema.make_complete_patch(length=2e-6))
+    >>> dict(schema.mcp_(length=2e-6)) # short for make_complete_patch
     {'length': 2e-06, 'nf': 2}
-    >>> schema.get_categorized(["length", "nf"])
-    {'Uncategorized': ['length'], 'Geometry': ['nf']}
+    >>> dict(schema.mpp_(length=2e-6)) # short for make_partial_patch
+    {'length': 2e-06}
 
 """
 
@@ -22,50 +26,63 @@ import builtins
 from dataclasses import dataclass
 from functools import wraps
 from types import CodeType
-from collections import UserDict
 from enum import Enum
-from pathlib import Path
-from typing import Any, Collection, Literal, Mapping, Optional, Union, Self, cast, overload
+from typing import Any, Collection, Literal, Mapping, Self, cast, overload
 
 class ParamPlace(Enum):
-    """Whether a parameter belongs to a model or to a model instance."""
+    """Indicate where a parameter's value applies.
+
+    ``MODEL`` values configure the model as a whole. ``INSTANCE`` values
+    configure an individual use of that model in a circuit.
+    """
 
     MODEL = 1
     INSTANCE = 2
 
 @dataclass(slots=True, frozen=True, kw_only=True)
 class ParamDef:
-    """Metadata for a single parameter.
+    """Describe one parameter in a :class:`ParamSchema`.
 
     This class is mainly meant for internal use by ParamSchema
     as a space-efficient quasi-struct and typing aide. ParamSchema
     functions (with their appropriate caching) should be the main
     way to access the contents of these objects externally.
 
-    `default` is a literal value; `default_expr` is a string interpreted by
-    the schema when the default is requested. `dtype` specifies the accepted
-    value type (`float`, `int`, `str`).
-
-    Exactly one of `default` or `default_expr` must be specified.
+    Exactly one of ``default`` and ``default_expr`` must be supplied. A default
+    expression is a Python expression evaluated over other parameters in the
+    same schema when a default is needed.
     """
 
     default: float|int|str|None = None
+    """Literal default value."""
     default_expr: str|None = None
+    """Python expression used to compute a default."""
     place: ParamPlace = ParamPlace.INSTANCE
+    """Whether the parameter applies to a model or a model instance."""
     dtype: type[float|int|str] = float
-    lower: str|None = None
-    upper: str|None = None
-    exc: str|None = None
+    """Runtime type accepted for values of this parameter."""
+    lower: int|float|None = None
+    """Optional lower bound."""
+    upper: int|float|None = None
+    """Optional upper bound."""
+    exc: int|float|None = None
+    """Optional excluded value."""
     category: str|None = None
+    """Group used when categorizing parameters, or ``None``."""
     units: str = ""
+    """Units used for values and calculations."""
     display_units: str|None = None
+    """Optional units used when presenting values."""
     description: str = ""
+    """Human-readable parameter description."""
 
     def __post_init__(self):
+        """Validate that the parameter has exactly one default source."""
         if (self.default is None) == (self.default_expr is None):
             raise ValueError("Must specify exactly one of default or default_expr.")
 
 type ParamDefLike = ParamDef | dict[str,Any]
+"""A :class:`ParamDef` or a mapping accepted by its constructor."""
 
 
 class ParamSchema():
@@ -127,28 +144,50 @@ class ParamSchema():
                     assert cntld in self._pdict, f"Specified an irrelevancy of unknown param {cntld} with controller {cntlr}"
 
     def __eq__(self, other: object) -> bool:
+        """Compare schemas, with same-type equality defined by subclasses."""
         if type(other) is not type(self): return False
         else: raise NotImplementedError(f"General ParamSchema equality to be implemented in subclasses, attempted {type(self)} and {type(other)}")
 
     def __contains__(self, item):
+        """Return whether *item* is a parameter name in this schema."""
         return item in self._pdict
 
     def get_dtype(self, param:str) -> type[float|int|str]:
+        """Return the runtime type accepted for a parameter's values."""
         return self._pdict[param].dtype
 
     def get_place(self, param:str) -> ParamPlace:
+        """Return whether a parameter is model- or instance-scoped."""
         return self._pdict[param].place
 
     def get_units(self,param:str) -> str:
+        """Return the parameter's calculation units."""
         return self._pdict[param].units
 
     def get_description(self,param:str) -> str:
+        """Return the parameter's human-readable description."""
         return self._pdict[param].description
 
     def get_display_units(self,param:str) -> str:
+        """Return display units, falling back to calculation units."""
         return self._pdict[param].display_units or self._pdict[param].units
 
     def get_display_scale(self,param:str) -> float:
+        """Return the multiplier from calculation units to display units.
+
+        Example:
+            >>> schema = ParamSchema("device", {
+            ...     "good": {"default": 1.0, "units": "m", "display_units": "mm"},
+            ...     "bad": {"default": 1.0, "units": "m", "display_units": "s"},
+            ... })
+            >>> schema.get_display_scale("good")
+            1000.0
+            >>> try:
+            ...     schema.get_display_scale("bad")
+            ... except Exception as exc:
+            ...     print(type(exc).__name__, "not compatible" in str(exc))
+            Exception True
+        """
         if param not in self._disp_scale:
             units=self._pdict[param].units
             disp_units=self._pdict[param].display_units
@@ -166,6 +205,7 @@ class ParamSchema():
         return self._disp_scale[param]
 
     def get_display_default(self, param:str) -> str:
+        """Return the raw literal or expression used as the display default."""
         return self._pdict[param].default_expr or str(self._pdict[param].default)
 
     @overload
@@ -175,6 +215,33 @@ class ParamSchema():
     @overload
     def get_default(self, param:str, patch: ParamPatchLike[Self], literal_only: bool) -> int|float|str|None: ...
     def get_default(self, param:str, patch: ParamPatchLike[Self], literal_only: bool=False) -> int|float|str|None:
+        """Return a parameter's default, evaluating dependent expressions if needed.
+
+        Args:
+            param: Name of the parameter.
+            patch: Values available when evaluating a dependent expression.
+            literal_only: If true, return ``None`` instead of evaluating an
+                expression.
+
+        Returns:
+            The literal, converted, or evaluated default. A missing result is
+            possible only when ``literal_only`` is true.
+
+        Raises:
+            KeyError: If *param* is not in this schema.
+
+        Example:
+            >>> schema = ParamSchema("device", {
+            ...     "length": {"default": 1e-6},
+            ...     "width": {"default_expr": "2 * length"},
+            ... })
+            >>> schema.get_default("width", {})
+            2e-06
+            >>> schema.get_default("width", {"length": 3e-6})
+            6e-06
+            >>> schema.get_default("width", {}, literal_only=True) is None
+            True
+        """
 
         # For any param that has been checked before,
         # _literal_defaults will contain either
@@ -184,7 +251,7 @@ class ParamSchema():
         # determining if its value is a literal by trying to convert it
         if (ld:=self._literal_defaults.get(param,None)) is None:
             if (explicit_default:=self._pdict[param].default) is not None:
-                self._literal_defaults[param]=explicit_default
+                self._literal_defaults[param]=explicit_default; return explicit_default
             else: # if default is None, default_expr must be used
                 assert (raw_def:=self._pdict[param].default_expr) is not None
                 try:
@@ -214,6 +281,19 @@ class ParamSchema():
 
 
     def get_categorized(self, params: list[str]):
+        """Group selected parameter names by category, preserving their order.
+
+        Empty categories are omitted. Parameters without an explicit category
+        appear under ``"Uncategorized"``.
+
+        Example:
+            >>> schema = ParamSchema("device", {
+            ...     "length": {"default": 1e-6},
+            ...     "nf": {"default": 2, "dtype": int, "category": "Geometry"},
+            ... })
+            >>> schema.get_categorized(["length", "nf"])
+            {'Uncategorized': ['length'], 'Geometry': ['nf']}
+        """
         categorized={cat:[p for p in cparams if p in params]
                      for cat, cparams in self._cat_to_params.items()}
         return {cat:cparams for cat,cparams in categorized.items() if len(cparams)}
@@ -224,28 +304,78 @@ class ParamSchema():
     def __copy__(self):
         raise Exception("You shouldn't be copying a ParamSchema")
 
-    def _complete_with_defaults(self, partial:dict[str,float|int|str],
+    def _complete_with_defaults(self, partial:ParamPatchLike,
                                 ignore_keys:Collection[str]|None=None, only_keys:Collection[str]|None=None):
+        """Fill missing selected parameters and return an immutable patch.
+
+        Args:
+            partial: Values to preserve while defaults are filled in.
+            ignore_keys: Parameters to leave out of default completion.
+            only_keys: Parameters eligible for default completion.
+
+        Raises:
+            Exception: If both *ignore_keys* and *only_keys* are supplied.
+        """
+        if not isinstance(partial, dict): partial = dict(partial)
         if (only_keys and ignore_keys): raise Exception("Can only supply one of ignore_keys or only_keys")
         if only_keys:     ordered_keys = [k for k in self._pdict if k in only_keys]
         elif ignore_keys: ordered_keys = [k for k in self._pdict if k not in ignore_keys]
         else:             ordered_keys = list(self._pdict.keys())
-        for k in ordered_keys: partial[k] = self.get_default(k,partial)
+        for k in ordered_keys: partial[k] = partial[k] if k in partial else self.get_default(k,partial)
         return ParamPatch(self,partial)
 
     def get_defaults_patch(self, ignore_keys:Collection[str]|None=None, only_keys:Collection[str]|None=None):
+        """Return a patch containing defaults for the requested parameters.
+
+        Pass either *ignore_keys* or *only_keys*, not both.
+
+        Example:
+            >>> schema = ParamSchema("device", {
+            ...     "length": {"default": 1e-6},
+            ...     "nf": {"default": 2, "dtype": int},
+            ... })
+            >>> dict(schema.get_defaults_patch(only_keys=["nf"]))
+            {'nf': 2}
+        """
         return self._complete_with_defaults({}, ignore_keys=ignore_keys, only_keys=only_keys)
 
     def make_complete_patch(self, **kwargs) -> ParamPatch[Self]:
+        """Return a patch containing *kwargs* plus defaults for missing parameters.
+
+        Example:
+            >>> schema = ParamSchema("device", {
+            ...     "length": {"default": 1e-6},
+            ...     "nf": {"default": 2, "dtype": int},
+            ... })
+            >>> dict(schema.make_complete_patch(nf=4))
+            {'nf': 4, 'length': 1e-06}
+        """
         return self._complete_with_defaults(kwargs)
-    def mcp_(self, **kwargs): return self.make_complete_patch(**kwargs)
+    def mcp_(self, **kwargs):
+        """Shorthand for :meth:`make_complete_patch`."""
+        return self.make_complete_patch(**kwargs)
 
     def make_partial_patch(self, **kwargs) -> ParamPatch[Self]:
+        """Return an immutable patch containing only the supplied values."""
         return ParamPatch(self,**kwargs)
-    def mpp_(self, **kwargs): return self.make_partial_patch(**kwargs)
+    def mpp_(self, **kwargs):
+        """Shorthand for :meth:`make_partial_patch`."""
+        return self.make_partial_patch(**kwargs)
 
 
     def get_potential_irrelevancies_for(self,param:str):
+        """Return controller values that can make *param* irrelevant.
+
+        Each result is a ``(controller, value)`` pair.
+
+        Example:
+            >>> schema = ParamSchema("device", {
+            ...     "mode": {"default": "normal", "dtype": str},
+            ...     "length": {"default": 1e-6},
+            ... }, irrelevancies={"mode": {("special",): ["length"]}})
+            >>> schema.get_potential_irrelevancies_for("length")
+            [('mode', 'special')]
+        """
         if param not in self._potential_irrelevancies_cache:
              self._potential_irrelevancies_cache[param]=\
                 [(ctrlr,v) for ctrlr, vdict in self._irrelevancies.items()
@@ -253,12 +383,32 @@ class ParamSchema():
                                     if param in ctrlds]
         return self._potential_irrelevancies_cache[param]
 
-    def translate_patch(self, patch: Union[ParamPatch,dict], other_param_schema: 'ParamSchema', affected_only: bool = False) -> ParamPatch:
+    def translate_patch(self, patch: ParamPatch | dict,
+                        other_param_schema: ParamSchema,
+                        affected_only: bool = False) -> ParamPatch:
+        """Translate a patch from this schema to another related schema.
+
+        Mappings are first interpreted as patches belonging to this schema.
+        If the target is this same schema, a new partial patch is returned.
+        Otherwise, subclasses implement the actual mapping in
+        :meth:`_sub_translate_patch`.
+
+        Args:
+            patch: Values belonging to this schema.
+            other_param_schema: Schema to translate the values into.
+            affected_only: Forwarded to :meth:`_sub_translate_patch` to limit
+                the translated result to values affected by the source patch.
+
+        Returns:
+            A patch associated with *other_param_schema*.
+
+        Raises:
+            ValueError: If *patch* belongs to a different schema.
+        """
+        if other_param_schema == self: return self.mpp_(**patch)
         if not isinstance(patch, ParamPatch): patch = self.mpp_(**patch)
         if patch.param_schema != self:
             raise ValueError(f"{self.__class__} can only translate patches that belong to {self.__class__}")
-        if other_param_schema == self:
-            return self.mpp_(**patch)
         else:
             ret=self._sub_translate_patch(patch, other_param_schema, affected_only=affected_only)
             if isinstance(ret,ParamPatch):
@@ -271,8 +421,22 @@ class ParamSchema():
                                 f" when trying to go from {patch.param_schema} to {other_param_schema}")
             return ret
 
-    def _sub_translate_patch(self, patch: Union[ParamPatch,dict], other_param_schema: 'ParamSchema', affected_only: bool = False)\
-            -> Union[ParamPatch,dict]:
+    def _sub_translate_patch(self, patch: ParamPatch | dict,
+                              other_param_schema: ParamSchema,
+                              affected_only: bool = False) -> ParamPatch | dict:
+        """Implement translation to another schema in a subclass.
+
+        Return either a patch belonging to *other_param_schema* or a mapping
+        that can be used to construct one.
+
+        Args:
+            patch: A partial or complete patch belonging to this schema.
+            other_param_schema: Schema to translate the values into.
+            affected_only: When true, include only target parameters affected
+                by values explicitly present in *patch*. Do not propagate
+                additional values derived from defaults assumed by the source
+                schema, because the target schema may assume different defaults.
+        """
         raise NotImplementedError
 
     #def get_bounds(self, param: str):
@@ -299,7 +463,7 @@ class ParamSchema():
 
         Example:
             >>> ps = ParamSchema('xtor', {'w':  {'units': 'm', 'default': 1e-6},
-            ...                           'nf': {'units': '',  'default': 2}})
+            ...                           'nf': {'units': '',  'default': 2, 'dtype': int}})
             >>> ps.setup_expr('norm_width', 'w*nf')
             >>> ps.eval_expr('norm_width', ps.mpp_())          # both from defaults
             2e-06
@@ -341,10 +505,36 @@ class ParamSchema():
 
 from frozendict import frozendict # Can remove in Python 3.15
 class ParamPatch[PS:ParamSchema](frozendict):
+    """Immutable parameter values associated with one schema.
+
+    Values are kept on the patch; the schema validates names and types and is
+    available as ``param_schema``.
+
+    Example:
+        >>> schema = ParamSchema("device", {
+        ...     "length": {"default": 1e-6},
+        ...     "nf": {"default": 2, "dtype": int},
+        ... })
+        >>> patch = schema.mpp_(length=2e-6)
+        >>> dict(patch | {"length": 3e-6})
+        {'length': 3e-06}
+        >>> dict(patch.filled())
+        {'length': 2e-06, 'nf': 2}
+    """
 
     __slots__ = ('param_schema',)
 
     def __new__(cls, param_schema:PS, *args, **kwargs):
+        """Create a patch, validating parameter names and value types.
+
+        Args:
+            param_schema: Schema used to interpret and validate the values.
+            *args: Positional mappings accepted by :class:`frozendict`.
+            **kwargs: Parameter values to include in the patch.
+
+        Raises:
+            ValueError: If a name is unknown or a value has the wrong type.
+        """
         self = super().__new__(cls, *args, **kwargs)
         object.__setattr__(self,'param_schema',param_schema)
         for k,v in self.items():
@@ -359,36 +549,56 @@ class ParamPatch[PS:ParamSchema](frozendict):
             #    self[k]=strnum2flt(v)
 
     def translated_to[PS2:ParamSchema](self, param_schema: PS2, affected_only: bool = False) -> ParamPatch[PS2]:
+        """Return this patch translated to *param_schema*."""
         return self.param_schema.translate_patch(self,param_schema, affected_only=affected_only)
 
-    def __or__(self, other:Self|Mapping):
+    def __or__(self, other:Self|Mapping, affected_only: bool = True):
+        """Convenience syntax for with_updates.
+
+        Example:
+            >>> patch = ParamSchema("device", {"length": {"default": 1e-6}}).mpp_(length=1e-6)
+            >>> (patch | {"length": 2e-6})["length"]
+            2e-06
+        """
         if isinstance(other, ParamPatch):
-            translated_other:dict|ParamPatch[PS]=other.translated_to(self.param_schema)
+            translated_other:dict|ParamPatch[PS]=other.translated_to(self.param_schema, affected_only=affected_only)
             return ParamPatch(self.param_schema,**{**self, **translated_other})
         else:
             return ParamPatch(self.param_schema,**{**self, **other})
-    def __ror__(self, other:Self|Mapping): # type:ignore
-        # Note on the return value: it will always be a ParamPatch with the appropriate schema,
-        # either translated or the same as self.  This overrides the frozendict behavior, which
-        # tries to maintain the left-hand operand type. TODO: move this to a docstring.
+    def __ror__(self, other:Self|Mapping, affected_only: bool = True): # type:ignore
+        """Convenience syntax for with_updates.
+
+        Note: the result is always a :class:`ParamPatch` associated with the
+        appropriate schema: the left patch's schema when *other* is a patch,
+        otherwise this patch's schema. This intentionally overrides
+        :class:`frozendict`'s behavior of preserving the left operand's type.
+        """
         if isinstance(other, ParamPatch):
-            translated_self:dict|ParamPatch[PS]=self.translated_to(other.param_schema)
+            translated_self:dict|ParamPatch[PS]=self.translated_to(other.param_schema, affected_only=affected_only)
             return ParamPatch(other.param_schema,**{**other, **translated_self})
         else:
             return ParamPatch(self.param_schema,**{**other, **self})
 
-    #def with_updates(self, other:Union['ParamPatch[PS]',dict]):
-    #    if hasattr(other,'translated_to'):
-    #        translated_other:dict|ParamPatch[PS]=other.translated_to(self.param_schema) # type: ignore
-    #        return self | translated_other
-    #    else:
-    #        return self | other
+    def with_updates(self, other:ParamPatch[PS]|dict, affected_only: bool = True):
+        """Return a patch with *other* overlaid, translating it if needed.
 
-    def filled(self) -> 'ParamPatch[PS]':
+        This is the named form of the patch update performed by ``|``.
+        *affected_only* controls how another schema's patch is translated.
+        """
+        # TODO: Add examples of affected_only after SimplierParamSchema exists.
+        return self.__or__(other, affected_only=affected_only)
+
+    def filled(self) -> ParamPatch[PS]:
+        """Return a complete patch with defaults filled in for missing values."""
         return self.param_schema.make_complete_patch(**self)
 
-    def __setattr__(self, key, value): raise TypeError("ParamPatch is immutable")
-    def __delattr__(self, key): raise TypeError("ParamPatch is immutable")
+    def __setattr__(self, key, value):
+        """Reject attribute mutation because patches are immutable."""
+        raise TypeError("ParamPatch is immutable")
+
+    def __delattr__(self, key):
+        """Reject attribute deletion because patches are immutable."""
+        raise TypeError("ParamPatch is immutable")
 
     #def update_inplace_and_return_changes(self, other: 'ParamPatch'):
     #    other=other.translated_to(self.param_schema)
@@ -407,21 +617,39 @@ class ParamPatch[PS:ParamSchema](frozendict):
     #    base_2=self.translated_to(self.param_schema.base)
     #    return base_1.update_inplace_and_return_changes(base_2)
 
-    def to_base(self, affected_only: bool = False) -> 'ParamPatch':
+    def to_base(self, affected_only: bool = False) -> ParamPatch:
+        """Return this patch translated to the schema's base schema."""
         if hasattr(self.param_schema,'base'):
             return self.translated_to(self.param_schema.base, affected_only=affected_only)
         else: return self
 
-    def get_nondefault_values(self):
-        return {k:v for k,v in self.items() if self.param_schema._literal_defaults.get(k)!=v}
+    #def get_nondefault_values(self):
+    #    return {k:v for k,v in self.items() if self.param_schema._literal_defaults.get(k)!=v}
 
     def __repr__(self):
-        ndf=self.get_nondefault_values()
+        """Return a compact representation sorted by parameter name."""
         return f"<{self.param_schema.name}:"\
-                    +",".join(f"{k}={ndf[k]}" for k in sorted(ndf) )\
+                    +",".join(f"{k}={self[k]}" for k in sorted(self) )\
                 +">"
 
     def is_param_irrelevant(self,param):
+        """Return whether a supplied controller value makes *param* irrelevant.
+
+        A parameter remains relevant when none of its controller parameters are
+        present in this patch.
+
+        Example:
+            >>> schema = ParamSchema("device", {
+            ...     "mode": {"default": 0, "dtype": int},
+            ...     "length": {"default": 1e-6},
+            ... }, irrelevancies={"mode": {(1,): ["length"]}})
+            >>> schema.mpp_(mode=0).is_param_irrelevant("length")
+            False
+            >>> schema.mpp_(mode=1).is_param_irrelevant("length")
+            True
+            >>> schema.mpp_().is_param_irrelevant("length")
+            False
+        """
         cvs=[(c,v) for c,v in self.param_schema.get_potential_irrelevancies_for(param) if c in self]
         return any((float(self[c])==int(v) for c,v in cvs))
 
@@ -437,6 +665,23 @@ class ParamPatch[PS:ParamSchema](frozendict):
     def get_display_scale(self, param: str): return self.param_schema.get_display_scale(param)
     
     def break_into_model_and_instance(self):
+        """Split this patch according to each parameter's :class:`ParamPlace`.
+
+        Returns:
+            A pair of patches containing model parameters and instance
+            parameters, respectively.
+
+        Example:
+            >>> schema = ParamSchema("device", {
+            ...     "temperature": {"default": 300.0, "place": ParamPlace.MODEL},
+            ...     "length": {"default": 1e-6, "place": ParamPlace.INSTANCE},
+            ... })
+            >>> model, instance = schema.mcp_().break_into_model_and_instance()
+            >>> dict(model)
+            {'temperature': 300.0}
+            >>> dict(instance)
+            {'length': 1e-06}
+        """
         modl_params=ParamPatch(self.param_schema,**{k:v for k,v in self.items()
                                                if self.param_schema.get_place(k)==ParamPlace.MODEL})
         inst_params=ParamPatch(self.param_schema,**{k:v for k,v in self.items()
@@ -461,3 +706,4 @@ class ParamPatch[PS:ParamSchema](frozendict):
     #    return val
 
 type ParamPatchLike[PS: ParamSchema] = ParamPatch[PS] | dict[str,float|int|str]
+"""A :class:`ParamPatch` or an equivalent plain mapping."""
