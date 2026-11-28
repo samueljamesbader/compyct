@@ -118,7 +118,7 @@ class ParamSchema():
         self._pdict: dict[str,ParamDef] = {k: to_param_def(k, v) for k,v in pdict.items()}
 
         # Named derived-quantity expressions, see setup_expr/eval_expr
-        self._exprs: dict[str,tuple[CodeType,dict[str,float]]|None] = {}
+        self._exprs: dict[str,tuple[CodeType,dict[str,float|int|str]]|None] = {}
 
         # misc caches
         self._disp_scale: dict[str,float] = {}
@@ -493,7 +493,7 @@ class ParamSchema():
 
 
 from frozendict import frozendict # Can remove in Python 3.15
-class ParamPatch[PS:ParamSchema](frozendict):
+class ParamPatch[PS:ParamSchema](frozendict[str, float|int|str]):
     """Immutable parameter values associated with one schema.
 
     Values are kept on the patch; the schema validates names and types and is
@@ -512,6 +512,9 @@ class ParamPatch[PS:ParamSchema](frozendict):
     """
 
     __slots__ = ('param_schema',)
+
+    param_schema: PS
+    """The parameter schema associated with this patch."""
 
     def __new__(cls, param_schema:PS, *args, **kwargs):
         """Create a patch, validating parameter names and value types.
@@ -533,6 +536,24 @@ class ParamPatch[PS:ParamSchema](frozendict):
                 raise ValueError(f"Incorrect type for parameter {k}: expected {param_schema.get_dtype(k)}, got {type(v)}")
             # TODO: Validate against any additional constraints defined in the schema.
         return cast(ParamPatch[PS], self)
+
+    def __getitem__(self, key:str) -> float|int|str:
+        """Return an explicit value (or fall back to its schema default).
+
+        Example:
+            >>> schema = ParamSchema("device", {
+            ...     "length": {"default": 1e-6},
+            ...     "width": {"default_expr": "2 * length"},
+            ... })
+            >>> patch = schema.mpp_(length=3e-6)
+            >>> patch["length"]
+            3e-06
+            >>> patch["width"]
+            6e-06
+        """
+        if key not in self:
+            return self.param_schema.get_default(key,self)
+        else: return super().__getitem__(key)
 
     def translated_to[PS2:ParamSchema](self, param_schema: PS2, affected_only: bool = False) -> ParamPatch[PS2]:
         """Return this patch translated to *param_schema*."""

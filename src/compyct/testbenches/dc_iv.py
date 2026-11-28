@@ -140,20 +140,15 @@ if __name__ == '__main__':
     from dotenv import load_dotenv; load_dotenv()
     from importlib import resources
     from compyct.model.vamodel import XtorVaModel
+    from compyct.examples.trivial_xtor_defs import get_trivial_xtor_param_schema
     from compyct.definitions.sweep import RectangularSweepPlan
     from compyct.definitions.testbench import PDUT, XtorDUT
     from compyct.simulation.repeater import Repeater
     from compyct.definitions.testbench import XtorParamSchema
     from compyct.definitions.param_schema import ParamPatch
     from typing import Self
-    with resources.as_file(resources.files("compyct.examples")/"trivial_xtor.va") as file_path: vapath=file_path
-    #class TrivialXtorParamSchema(XtorParamSchema):
-    #    name = "trivial_xtor"
-    #    def norm_width(self,patch:ParamPatch[Self]): # type: ignore
-    #        return patch.filled()['w']
-    #txps = TrivialXtorParamSchema('trivial_xtor',{'l':{'units':'m'},'w':{'units':'m','default':5e-6}})
 
-    txmod = XtorVaModel.from_va_file(vapath=vapath, ps_kwargs=dict(norm_width_expr='w'))
+    txmod = get_trivial_xtor_param_schema()
     dut=XtorDUT({'l':2e-6},ref=txmod)
 
     #txmod = VaModel('txtor','trivial_xtor',vafile=vapath,term_order=['d','g','s','b'],prefix='M',param_schema=txps)
