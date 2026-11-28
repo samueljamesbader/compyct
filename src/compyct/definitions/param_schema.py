@@ -298,9 +298,6 @@ class ParamSchema():
                      for cat, cparams in self._cat_to_params.items()}
         return {cat:cparams for cat,cparams in categorized.items() if len(cparams)}
 
-    #def is_hidden(self,param):
-    #    return self._pdict[param].get('hidden',False)
-
     def __copy__(self):
         raise Exception("You shouldn't be copying a ParamSchema")
 
@@ -439,14 +436,6 @@ class ParamSchema():
         """
         raise NotImplementedError
 
-    #def get_bounds(self, param: str):
-    #    import numpy as np
-    #    deets=self._pdict[param]
-    #    lower=deets['lower']
-    #    upper=deets['upper']
-    #    step=np.abs(deets['default'])*.01
-    #    return (lower,step,upper)
-
     def setup_expr(self, name:str, expr:str|None):
         """Register a named derived quantity, written as a Python expression over this schema's parameters.
 
@@ -542,11 +531,8 @@ class ParamPatch[PS:ParamSchema](frozendict):
                 raise ValueError(f"Unknown parameter {k}")
             if not isinstance(v,param_schema.get_dtype(k)):
                 raise ValueError(f"Incorrect type for parameter {k}: expected {param_schema.get_dtype(k)}, got {type(v)}")
+            # TODO: Validate against any additional constraints defined in the schema.
         return cast(ParamPatch[PS], self)
-            #import numpy as np
-            #from compyct.util.numbers import strnum2flt
-            #if not isinstance(v,(int,float,np.integer,np.floating)):
-            #    self[k]=strnum2flt(v)
 
     def translated_to[PS2:ParamSchema](self, param_schema: PS2, affected_only: bool = False) -> ParamPatch[PS2]:
         """Return this patch translated to *param_schema*."""
@@ -600,31 +586,11 @@ class ParamPatch[PS:ParamSchema](frozendict):
         """Reject attribute deletion because patches are immutable."""
         raise TypeError("ParamPatch is immutable")
 
-    #def update_inplace_and_return_changes(self, other: 'ParamPatch'):
-    #    other=other.translated_to(self.param_schema)
-    #    changes={}
-    #    for k,v in other.items():
-    #        if (k not in self) or (self[k]!=other[k]):
-    #            self[k]=v
-    #            changes[k]=v
-    #    return ParamPatch(self.param_schema,**changes)
-
-    #def update_inplace_and_return_base_changes(self, other: 'ParamPatch'):
-    #    if not hasattr(self.param_schema,'base'):
-    #        return self.update_inplace_and_return_changes(other)
-    #    base_1=self.translated_to(self.param_schema.base)
-    #    self.update_inplace_and_return_changes(other)
-    #    base_2=self.translated_to(self.param_schema.base)
-    #    return base_1.update_inplace_and_return_changes(base_2)
-
     def to_base(self, affected_only: bool = False) -> ParamPatch:
         """Return this patch translated to the schema's base schema."""
         if hasattr(self.param_schema,'base'):
             return self.translated_to(self.param_schema.base, affected_only=affected_only)
         else: return self
-
-    #def get_nondefault_values(self):
-    #    return {k:v for k,v in self.items() if self.param_schema._literal_defaults.get(k)!=v}
 
     def __repr__(self):
         """Return a compact representation sorted by parameter name."""
@@ -687,23 +653,6 @@ class ParamPatch[PS:ParamSchema](frozendict):
         inst_params=ParamPatch(self.param_schema,**{k:v for k,v in self.items()
                                                if self.param_schema.get_place(k)==ParamPlace.INSTANCE})
         return modl_params,inst_params
-
-    #def get_as_float(self, param, units=None):
-    #    val=self[param]
-    #    if units is not None:
-    #        from compyct.util.numbers import get_ureg; ureg=get_ureg()
-    #        from pint import DimensionalityError
-    #        try: true_units=self.get_units(param)
-    #        except KeyError: raise Exception(f"No units provided for {param}")
-    #        try: scale=(ureg.parse_expression(true_units)/ureg.parse_expression(units)).to("").magnitude
-    #        except DimensionalityError as e:
-    #            raise Exception(f"Units of {true_units} and desired units of {units}" \
-    #                            f" for {param} are not compatible. Pint says \"{str(e)}\"")
-    #        except Exception as e:
-    #            raise Exception(f"Unit error on {param}. Pint says \"{str(e)}\"")
-    #        val=val*scale
-    #        
-    #    return val
 
 type ParamPatchLike[PS: ParamSchema] = ParamPatch[PS] | dict[str,float|int|str]
 """A :class:`ParamPatch` or an equivalent plain mapping."""
