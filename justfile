@@ -14,3 +14,7 @@ docs:
 docs-clean:
     uv run python -c "import shutil; shutil.rmtree('docs/build', ignore_errors=True); shutil.rmtree('docs/source/api', ignore_errors=True)"
     just docs
+
+# Run the same static type analysis in CI as the editor
+typecheck:
+    uv run pyright
