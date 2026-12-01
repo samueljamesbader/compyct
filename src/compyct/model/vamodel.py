@@ -15,6 +15,8 @@ if TYPE_CHECKING:
     from compyct.definitions.param_schema import ParamSchema
     from InSpice.Spice.Spectre import SpectreContext
     from compyct.util.misc_util import YAMLLike
+    from compyct.definitions.testbench import ParamPatchLike
+    
 
 class VaModel[PS: ParamSchema](Model):
     def __init__(self, model_name: str, model_type: str, vafile: Path, term_order: list[str],
@@ -36,7 +38,8 @@ class VaModel[PS: ParamSchema](Model):
             self._osdi_file = get_confirmed_osdi_path(self.vafile)
         return self._osdi_file
 
-    def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], iparams: ParamPatch) -> AlterableStructure:
+    def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str],
+                       iparams: ParamPatchLike, override_mparams: ParamPatchLike = {}) -> AlterableStructure:
         from InSpice.Spice.Element import FixedPinElement
         from InSpice.Spice.ElementParameter import FloatKeyParameter, IntKeyParameter, ModelPositionalParameter
 
@@ -52,13 +55,13 @@ class VaModel[PS: ParamSchema](Model):
 
         # Add this new element and its model statement to the Circuit
         ThisElement(circuit,"N1",*[netmap[t] for t in self.term_order],model=self.model_name,**iparams)
-        self._add_model_to_circuit(circuit)
+        self._add_model_to_circuit(circuit, override_mparams=override_mparams)
         return AlterableStructure({
             (ParamPlace.INSTANCE,("N1",)):self.param_schema._instance_params,
             (ParamPlace.MODEL,(self.model_name,)):self.param_schema._model_params
         })
 
-    def _add_model_to_circuit(self, circuit: Circuit) -> None:
+    def _add_model_to_circuit(self, circuit: Circuit, override_mparams: ParamPatchLike = {}) -> None:
 
         # Check if a model with the same name has already been defined
         # corresponding to an instance that is not this one
@@ -82,7 +85,7 @@ class VaModel[PS: ParamSchema](Model):
 
                 # This model requires the OSDI
                 if context is not None:
-                    print(f"REGISTERING OSDI: {osdi_file}")
+                    #print(f"REGISTERING OSDI: {osdi_file}")
                     context.register_osdi(osdi_file)
                 else:
                     print("WHAT???")
@@ -93,7 +96,7 @@ class VaModel[PS: ParamSchema](Model):
                 return f"model {name} {self._model_type} {param_str}".strip()
 
         # Add the model to the Circuit
-        circuit._models[self.model_name]=VaModelModel(self.model_name,self.model_type)
+        circuit._models[self.model_name]=VaModelModel(self.model_name,self.model_type, **override_mparams)
 
     @classmethod
     def from_va_file(cls, vapath: Path, ps_yaml: YAMLLike|None = None,
@@ -121,7 +124,7 @@ class VaModelSource():
         self.vapath: Path = Path(vapath)
         self.model_type, self.pdict, self.terminals, self.osdi \
             = self.read_info_from_osdi_and_va(vapath=vapath)
-        self.pdict['$mfactor']['default'] = 1
+        self.pdict['$mfactor']|= {'default': 1, 'dtype': int, 'place': ParamPlace.INSTANCE}
 
         from compyct.util.numbers import strnum2flt
         for name, info in self.pdict.items():

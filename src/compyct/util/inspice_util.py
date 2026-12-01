@@ -12,6 +12,8 @@ if TYPE_CHECKING:
     from InSpice.Spice.Netlist import Circuit as _InSpiceCircuit
     class Circuit(_InSpiceCircuit):
         def R(self, name:str, netp: str, netm: str, r:float): ...
+    from InSpice.Spice.Netlist import SubCircuit as _SubCircuit
+    class SubCircuit(_SubCircuit, Circuit): ...
 
 def simulation_from_circuit(circuit, sim_backend='vacask') -> Simulation:
     from InSpice.Spice.Simulator import Simulator as _Simulator
@@ -20,3 +22,7 @@ def simulation_from_circuit(circuit, sim_backend='vacask') -> Simulation:
 def new_circuit(*args,**kwargs) -> Circuit:
     from InSpice.Spice.Netlist import Circuit as _Circuit
     return cast('Circuit',_Circuit(*args,**kwargs))
+
+def new_subcircuit(*args,**kwargs) -> SubCircuit:
+    from InSpice.Spice.Netlist import SubCircuit as _SubCircuit
+    return cast('SubCircuit',_SubCircuit(*args,**kwargs))

@@ -26,19 +26,19 @@ import builtins
 from dataclasses import dataclass
 from functools import wraps
 from types import CodeType
-from enum import Enum
+from enum import StrEnum, auto
 from typing import Any, Collection, Literal, Mapping, Self, cast, overload
 import weakref
 
-class ParamPlace(Enum):
+class ParamPlace(StrEnum):
     """Indicate where a parameter's value applies.
 
     ``MODEL`` values configure the model as a whole. ``INSTANCE`` values
     configure an individual use of that model in a circuit.
     """
 
-    MODEL = 1
-    INSTANCE = 2
+    MODEL = auto()
+    INSTANCE = auto()
 
 @dataclass(slots=True, frozen=True, kw_only=True)
 class ParamDef:
@@ -449,7 +449,7 @@ class ParamSchema():
         """
         raise NotImplementedError
 
-    def setup_expr(self, name:str, expr:str|None):
+    def setup_expr(self, name:str, expr:str|None) -> list[str]:
         """Register a named derived quantity, written as a Python expression over this schema's parameters.
 
         This lets a schema define device-level quantities (e.g. a normalization width) from a string,
@@ -463,24 +463,33 @@ class ParamSchema():
                 that a patch leaves out. If None, the quantity is marked as undefined for
                 this schema, and `eval_expr` returns None for it.
 
+        Returns:
+            The sorted names of the parameters the expression depends on
+            (an empty list if `expr` is None).
+
         Example:
             >>> ps = ParamSchema('xtor', {'w':  {'units': 'm', 'default': 1e-6},
             ...                           'nf': {'units': '',  'default': 2, 'dtype': int}})
             >>> ps.setup_expr('norm_width', 'w*nf')
+            ['nf', 'w']
             >>> ps.eval_expr('norm_width', ps.mpp_())          # both from defaults
             2e-06
             >>> ps.eval_expr('norm_width', ps.mpp_(nf=4))      # nf from patch, w from default
             4e-06
             >>> ps.setup_expr('other', None)
+            []
             >>> ps.eval_expr('other', ps.mpp_()) is None
             True
         """
         if expr is not None:
             from compyct.util.misc_util import get_required_variables
-            required_vars = get_required_variables(expr)
+            required_vars = sorted(get_required_variables(expr))
             input_defaults = dict(self.get_defaults_patch(only_keys=required_vars))
             self._exprs[name] = (compile(expr,'<string>','eval'),input_defaults)
-        else: self._exprs[name] = None
+            return required_vars
+        else:
+            self._exprs[name] = None
+            return []
     def eval_expr(self, name: str, patch: ParamPatchLike[Self]) -> float|None:
         """Evaluate the expression registered under `name` with `setup_expr`, for a given patch.
 

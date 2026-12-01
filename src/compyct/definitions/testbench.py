@@ -18,13 +18,27 @@ class AlterableStructure:
     def __init__(self, alterable_objects: dict[tuple[ParamPlace,tuple[str,...]],frozenset[str]]):
         self._altos = alterable_objects
 
+    def without(self, params: Collection[str]) -> Self:
+        new_altos = {k:(v - set(params)) for k, v in self._altos.items()}.items()
+        return type(self)({k:v for k,v in new_altos if v})
+
     def nested(self, inside: str) -> Self:
         return type(self)( {(k[0], (inside,*k[1])): v for k, v in self._altos.items()} )
+
+    def __add__(self, other: Self) -> Self:
+        if set(self._altos.keys()) & set(other._altos.keys()):
+            raise NotImplementedError("Cannot add AlterableStructures with overlapping keys")
+        return type(self)({**self._altos, **other._altos})
 
     def alterable_addresses(self, params: Collection[str])\
             -> dict[tuple[ParamPlace,tuple[str,...]],frozenset[str]] :
         return {k:v for k,v in self._altos.items() if any(p in v for p in params)}
 
+    def __str__(self):
+        s = ""
+        for (p,aa), v in self._altos.items():
+            s += f"{p}({'/'.join(aa)}): {', '.join(v)}\n"
+        return s
 
 class Embedding:
     def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str], dut: DUT, model: Model) -> AlterableStructure:
@@ -39,7 +53,8 @@ class XtorInstanceParams:
 
 class Model[PS: ParamSchema]:
     param_schema: PS
-    def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str], iparams: ParamPatch) -> AlterableStructure:
+    def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str],
+                       iparams: ParamPatchLike, override_mparams: ParamPatchLike = {}) -> AlterableStructure:
         raise NotImplementedError("Model subclasses must implement add_to_circuit()")
 
 class DUT:
