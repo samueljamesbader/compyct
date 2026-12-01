@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
     from InSpice.Probe.WaveForm import Analysis
     from compyct.util.inspice_util import Circuit, Simulation
+    from compyct.definitions.testbench import AlterableStructure
     type RawResult = dict[str,Analysis]
     type Result = dict[float,dict[str,NDArray[np.float64]]]
 
@@ -29,7 +30,7 @@ class DCSweepTB(TestBench):
         self._biases = biases
         self._sign = sign
 
-    def get_simulation(self, dut: DUT, model: Model) -> Simulation:
+    def get_simulation(self, dut: DUT, model: Model) -> tuple[Simulation, AlterableStructure]:
         circuit = new_circuit(self.name)
         netmap={}
         for term, voltage_or_net in self._biases.items():
@@ -42,7 +43,7 @@ class DCSweepTB(TestBench):
             elif voltage_or_net == 'gnd': 
                 netmap[term] = circuit.gnd
 
-        self.embedding.add_to_circuit(circuit, netmap, dut, model)
+        alts=self.embedding.add_to_circuit(circuit, netmap, dut, model)
 
         simulation = simulation_from_circuit(circuit)
         for isweep,(outer_val, sweep) in enumerate(self._sweep_plan.iter_sweeps()):
@@ -50,7 +51,7 @@ class DCSweepTB(TestBench):
                 raise NotImplementedError(f"{self.name} currently only implemented for uniform sweeps")
             simulation.alter_instance(f"v{self.outer}",dc=outer_val)
             simulation.dc(**{f'v{self.inner}':sweep.to_slice()}, run=False, analysis_name=f'dcswp{isweep}')
-        return simulation
+        return simulation, alts
     
     def process_raw_simulation_result(self, raw_result: RawResult, dut: XtorDUT) -> Result:
         import numpy as np
@@ -140,34 +141,42 @@ if __name__ == '__main__':
     from dotenv import load_dotenv; load_dotenv()
     from importlib import resources
     from compyct.model.vamodel import XtorVaModel
-    from compyct.examples.trivial_xtor_defs import get_trivial_xtor_param_schema
+    from compyct.examples.trivial_xtor_defs import get_trivial_xtor_model
     from compyct.definitions.sweep import RectangularSweepPlan
     from compyct.definitions.testbench import PDUT, XtorDUT
-    from compyct.simulation.repeater import Repeater
     from compyct.definitions.testbench import XtorParamSchema
     from compyct.definitions.param_schema import ParamPatch
     from typing import Self
 
-    txmod = get_trivial_xtor_param_schema()
+    txmod = get_trivial_xtor_model()
     dut=XtorDUT({'l':2e-6},ref=txmod)
 
     #txmod = VaModel('txtor','trivial_xtor',vafile=vapath,term_order=['d','g','s','b'],prefix='M',param_schema=txps)
 
     
-    dcidvg=DCIdVg("IdVg",RectangularSweepPlan(slice(0, 1,.1),[.05,1]))
-    sim=dcidvg.get_simulation(dut,txmod) #print(sim)
-    repeater=Repeater.get_repeater(sim)
-    raw_result=repeater.run_multi()
-    result=dcidvg.process_raw_simulation_result(raw_result=raw_result,dut=dut)
-    dcidvg.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
+    #dcidvg=DCIdVg("IdVg",RectangularSweepPlan(slice(0, 1,.1),[.05,1]))
+    #repeater=dcidvg.get_repeater(dut,txmod)
+    #result=repeater.run_multi()
+    #dcidvg.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
+
+    #repeater.alter_addressed(u0=.5)
+
+    #result=repeater.run_multi()
+    #dcidvg.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
+
+
+    
 
     dcidvd=DCIdVd("IdVd",RectangularSweepPlan(slice(0,1,.1),[0,.2,.4,.6,.8,1]))
-    sim=dcidvd.get_simulation(dut,txmod)
-    repeater=Repeater.get_repeater(sim)
-    raw_result=repeater.run_multi()
-    result=dcidvd.process_raw_simulation_result(raw_result=raw_result,dut=dut)
+    repeater=dcidvd.get_repeater(dut,txmod)
+    print(repeater.simulation)
+    result=repeater.run_multi()
     dcidvd.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
 
+    repeater.alter_addressed(u0=.5)
+
+    result=repeater.run_multi()
+    dcidvd.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
 
 
 

@@ -6,8 +6,8 @@ from typing import TYPE_CHECKING, Any, Self, Type
 
 
 
-from compyct.definitions.param_schema import ParamPatch
-from compyct.definitions.testbench import Model
+from compyct.definitions.param_schema import ParamPatch, ParamPlace
+from compyct.definitions.testbench import AlterableStructure, Model
 from compyct.definitions.param_schema import ParamSchema
 
 if TYPE_CHECKING:
@@ -24,7 +24,7 @@ class VaModel[PS: ParamSchema](Model):
         self.vafile = vafile
         self.term_order = term_order
         self.prefix = prefix
-        self.param_schema = param_schema
+        self.param_schema: PS = param_schema
 
         self._osdi_file = osdifile
         self._added_model_to_circuit = False
@@ -36,7 +36,7 @@ class VaModel[PS: ParamSchema](Model):
             self._osdi_file = get_confirmed_osdi_path(self.vafile)
         return self._osdi_file
 
-    def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], iparams: ParamPatch) -> None:
+    def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], iparams: ParamPatch) -> AlterableStructure:
         from InSpice.Spice.Element import FixedPinElement
         from InSpice.Spice.ElementParameter import FloatKeyParameter, IntKeyParameter, ModelPositionalParameter
 
@@ -53,6 +53,10 @@ class VaModel[PS: ParamSchema](Model):
         # Add this new element and its model statement to the Circuit
         ThisElement(circuit,"N1",*[netmap[t] for t in self.term_order],model=self.model_name,**iparams)
         self._add_model_to_circuit(circuit)
+        return AlterableStructure({
+            (ParamPlace.INSTANCE,("N1",)):self.param_schema._instance_params,
+            (ParamPlace.MODEL,(self.model_name,)):self.param_schema._model_params
+        })
 
     def _add_model_to_circuit(self, circuit: Circuit) -> None:
 

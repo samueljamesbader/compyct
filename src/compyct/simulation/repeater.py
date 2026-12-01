@@ -1,22 +1,40 @@
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from compyct.util.inspice_util import Simulation
+    from compyct.definitions.testbench import AlterableStructure, ConnectedTestBench
     from InSpice.Probe.WaveForm import Analysis
 
 class Repeater():
-    def __init__(self, simulation: Simulation): ...
+    def __init__(self, ctb: ConnectedTestBench, simulation: Simulation,
+                 alterable_structure: AlterableStructure):
+        self.ctb = ctb
+        self.simulation = simulation
+        self.alterable_structure = alterable_structure
 
     @staticmethod
-    def get_repeater(simulation: Simulation):
+    def get_repeater(ctb: ConnectedTestBench, simulation: Simulation,
+                     alterable_structure: AlterableStructure) -> Repeater:
         match simulation.simulator.SIMULATOR:
             case 'vacask':
                 from compyct.simulation.vacask_interactive import VacaskRepeater
-                from InSpice.Spice.Vacask.Simulation import VacaskSimulation
-                return VacaskRepeater(cast('VacaskSimulation',simulation))
+                if TYPE_CHECKING: from compyct.util.inspice_util import VacaskSimulation
+                return VacaskRepeater(ctb, cast('VacaskSimulation',simulation), alterable_structure)
             case _:
                 raise NotImplementedError(f"Repeater for {simulation.simulator.SIMULATOR} not implemented yet")
-            
-    def run_multi(self) -> dict[str,Analysis]: ...
-    def alter_instance(self, instance:str, **alterations) -> None: ...
-    def alter_model(self, model:str, **alterations) -> None: ...
+
+    def alter_addressed(self, **kwargs) -> None:
+        from compyct.definitions.param_schema import ParamPlace
+        for (plc,addr), params in self.alterable_structure.alterable_addresses(kwargs.keys()).items():
+            afunc = self.alter_instance if plc==ParamPlace.INSTANCE else self.alter_model
+            afunc(".".join(addr), **{k:v for k,v in kwargs.items() if k in params})
+
+    def run_multi(self) -> Any:
+        return self.ctb.process_raw_simulation_result(self.run_multi_raw())
+
+    def run_multi_raw(self) -> dict[str,Analysis]:
+        raise NotImplementedError("Repeater subclasses must implement run_multi_raw()")
+    def alter_instance(self, instance:str, **alterations) -> None:
+        raise NotImplementedError("Repeater subclasses must implement alter_instance()")
+    def alter_model(self, model:str, **alterations) -> None:
+        raise NotImplementedError("Repeater subclasses must implement alter_model()")

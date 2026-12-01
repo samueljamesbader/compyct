@@ -10,8 +10,9 @@ from pathlib import Path
 from compyct.simulation.repeater import Repeater
 
 if TYPE_CHECKING:
-    from InSpice.Spice.Vacask.Simulation import VacaskSimulation
+    from compyct.util.inspice_util import VacaskSimulation
     from InSpice.Spice.Vacask.Simulator import VacaskSimulator
+    from compyct.definitions.testbench import AlterableStructure, ConnectedTestBench
 
 _module_logger = logging.getLogger(__name__)
 
@@ -43,7 +44,9 @@ class VacaskRepeater(Repeater):
 
     _logger = _module_logger.getChild('VacaskRepeater')
 
-    def __init__(self, simulation: VacaskSimulation):
+    def __init__(self, ctb: ConnectedTestBench, simulation: VacaskSimulation,
+                 alterable_structure: AlterableStructure):
+        super().__init__(ctb, simulation, alterable_structure)
         self._tmp_dir = get_vacaskpy_setup().path
 
         self._simulation=self.with_renamed_analyses_for_uniqueness(simulation)
@@ -70,7 +73,7 @@ class VacaskRepeater(Repeater):
         # TODO
         return simulation
 
-    def run_multi(self):
+    def run_multi_raw(self):
         from vacask import InterpreterExitStatus # type: ignore
         from InSpice.Spice.Vacask.RawFile import VacaskRawFile
         with contextlib.chdir(self._tmp_dir):

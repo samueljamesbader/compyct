@@ -125,6 +125,10 @@ class ParamSchema():
         self._disp_scale: dict[str,float] = {}
         self._literal_defaults: dict[str, float|int|str] = {}
         self._potential_irrelevancies_cache={}
+        self._model_params: frozenset[str] = frozenset(
+            k for k,v in self._pdict.items() if v.place==ParamPlace.MODEL)
+        self._instance_params: frozenset[str] = frozenset(
+            k for k,v in self._pdict.items() if v.place==ParamPlace.INSTANCE)
 
         # Collate categorization
         self._cat_to_params: dict[str,list[str]] = {}
@@ -160,6 +164,14 @@ class ParamSchema():
     def get_place(self, param:str) -> ParamPlace:
         """Return whether a parameter is model- or instance-scoped."""
         return self._pdict[param].place
+
+    def get_model_params(self) -> frozenset[str]:
+        """Return the names of all model-scoped parameters."""
+        return self._model_params
+
+    def get_instance_params(self) -> frozenset[str]:
+        """Return the names of all instance-scoped parameters."""
+        return self._instance_params
 
     def get_units(self,param:str) -> str:
         """Return the parameter's calculation units."""
@@ -697,10 +709,10 @@ class ParamPatch[PS:ParamSchema](frozendict[str, float|int|str]):
             >>> dict(instance)
             {'length': 1e-06}
         """
-        modl_params=ParamPatch(self.param_schema,**{k:v for k,v in self.items()
-                                               if self.param_schema.get_place(k)==ParamPlace.MODEL})
-        inst_params=ParamPatch(self.param_schema,**{k:v for k,v in self.items()
-                                               if self.param_schema.get_place(k)==ParamPlace.INSTANCE})
+        model_keys=self.param_schema.get_model_params()
+        inst_keys=self.param_schema.get_instance_params()
+        modl_params=ParamPatch(self.param_schema,**{k:v for k,v in self.items() if k in model_keys})
+        inst_params=ParamPatch(self.param_schema,**{k:v for k,v in self.items() if k in inst_keys})
         return modl_params,inst_params
 
 type ParamPatchLike[PS: ParamSchema] = ParamPatch[PS] | dict[str,float|int|str]

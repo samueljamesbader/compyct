@@ -1,22 +1,37 @@
-from typing import TYPE_CHECKING, Generic, Optional, Self, TypeVar
+from typing import TYPE_CHECKING, Any, Collection, Generic, Optional, Self, TypeVar, Sequence
+
 
 
 
 
 if TYPE_CHECKING:
-    from compyct.util.inspice_util import Circuit
-    from InSpice.Spice.Simulation import Simulation
+    from compyct.util.inspice_util import Circuit, Simulation
+    from InSpice.Probe.WaveForm import Analysis
+    from compyct.simulation.repeater import Repeater
     from compyct.definitions.param_schema import ParamSchema, ParamPatch, ParamPatchLike
+    from compyct.definitions.param_schema import ParamPlace
 
 class BenchData: 
     dut: DUT
 
+class AlterableStructure:
+    def __init__(self, alterable_objects: dict[tuple[ParamPlace,tuple[str,...]],frozenset[str]]):
+        self._altos = alterable_objects
+
+    def nested(self, inside: str) -> Self:
+        return type(self)( {(k[0], (inside,*k[1])): v for k, v in self._altos.items()} )
+
+    def alterable_addresses(self, params: Collection[str])\
+            -> dict[tuple[ParamPlace,tuple[str,...]],frozenset[str]] :
+        return {k:v for k,v in self._altos.items() if any(p in v for p in params)}
+
+
 class Embedding:
-    def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str], dut: DUT, model: Model) -> None:
+    def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str], dut: DUT, model: Model) -> AlterableStructure:
         raise NotImplementedError("Embedding subclasses must implement add_to_circuit()")
 class NilEmbedding(Embedding):
-    def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str], dut: DUT, model: Model) -> None:
-        dut.add_to_circuit(circuit, netmap, model)
+    def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str], dut: DUT, model: Model) -> AlterableStructure:
+        return dut.add_to_circuit(circuit, netmap, model)
 
 class InstanceParams: pass 
 class XtorInstanceParams:
@@ -24,12 +39,12 @@ class XtorInstanceParams:
 
 class Model[PS: ParamSchema]:
     param_schema: PS
-    def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str], iparams: ParamPatch) -> None:
+    def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str], iparams: ParamPatch) -> AlterableStructure:
         raise NotImplementedError("Model subclasses must implement add_to_circuit()")
 
 class DUT:
     """A DUT represents a particular device to be tested."""
-    def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], model: Model) -> None:
+    def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], model: Model) -> AlterableStructure:
         raise NotImplementedError("DUT subclasses must implement add_to_circuit()")
     
 class PDUT[PS: ParamSchema](DUT):
@@ -50,8 +65,8 @@ class PDUT[PS: ParamSchema](DUT):
             else: raise Exception("iparams is not a ParamPatch, "\
                   "and no ParamSchema or Model reference provided to interpret.")
         self.iparams = iparams
-    def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], model: Model) -> None:
-        model.add_to_circuit(circuit, netmap, self.iparams)
+    def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], model: Model) -> AlterableStructure:
+        return model.add_to_circuit(circuit, netmap, self.iparams)
 class XtorDUT[PS: XtorParamSchema](PDUT):
     def norm_width(self) -> float|None:
         return self.iparams.param_schema.norm_width(self.iparams)
@@ -84,8 +99,14 @@ class TestBench:
     def like_data(cls, data: BenchData, *args, **kwargs) -> Self:
         raise NotImplementedError("TestBench subclasses must implement like_data()")
     
-    def get_simulation(self, dut: DUT, model: Model) -> Simulation:
+    def get_simulation(self, dut: DUT, model: Model) -> tuple[Simulation, AlterableStructure]:
         raise NotImplementedError("TestBench must implement get_simulation()")
+
+    def process_raw_simulation_result(self, raw_result: dict[str,Analysis], dut: Any) -> Any:
+        raise NotImplementedError("TestBench must implement process_raw_simulation_result()")
+
+    def get_repeater(self, dut: DUT, model: Model) -> Repeater:
+        return self.with_DUT(dut).get_repeater(model)
 
 class TestBenchTemplate[TB: TestBench]:
     def __init__(self, tbclass:type[TB], *args, **kwargs):
@@ -100,5 +121,13 @@ class ConnectedTestBench[TB: TestBench]:
         self.testbench = testbench
         self.dut = dut
 
-    def get_simulation(self, model: Model) -> Simulation:
+    def get_simulation(self, model: Model) -> tuple[Simulation, AlterableStructure]:
         return self.testbench.get_simulation(self.dut, model)
+
+    def process_raw_simulation_result(self, raw_result: dict[str,Analysis]) -> Any:
+        return self.testbench.process_raw_simulation_result(raw_result, dut=self.dut)
+
+    def get_repeater(self, model: Model) -> Repeater:
+        from compyct.simulation.repeater import Repeater
+        simulation, alts = self.get_simulation(model)
+        return Repeater.get_repeater(self, simulation, alts)

@@ -8,16 +8,16 @@ if TYPE_CHECKING:
     from compyct.definitions.param_schema import ParamPatch
     from compyct.definitions.testbench import XtorParamSchema
 
-_txps: XtorVaModel|None = None
-def get_trivial_xtor_param_schema() -> XtorVaModel:
-    global _txps
-    if _txps is None:
+_txmod: XtorVaModel|None = None
+def get_trivial_xtor_model() -> XtorVaModel:
+    global _txmod
+    if _txmod is None:
         from importlib import resources
         from compyct.model.vamodel import XtorVaModel
         # TODO: vapath search path 
         with resources.as_file(resources.files("compyct.examples")/"trivial_xtor.va") as file_path:
-            _txps = XtorVaModel.from_va_file(vapath=file_path, ps_kwargs=dict(norm_width_expr='w'))
-    return _txps
+            _txmod = XtorVaModel.from_va_file(vapath=file_path, ps_kwargs=dict(norm_width_expr='w'))
+    return _txmod
 
 type TrapState = dict[str,float]|None
 type FltOrArr = float|np.ndarray
