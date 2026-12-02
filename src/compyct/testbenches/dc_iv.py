@@ -173,7 +173,8 @@ if __name__ == '__main__':
     result=repeater.run_multi()
     dcidvd.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
 
-    repeater.alter_addressed(u0=.5)
+    #repeater.alter_addressed(u0=.5) # model param
+    repeater.alter_addressed(l=50e-6) # instance parameter
 
     result=repeater.run_multi()
     dcidvd.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)

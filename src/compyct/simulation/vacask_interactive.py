@@ -101,6 +101,7 @@ class VacaskRepeater(Repeater):
     def _alter(self, name:str, instance_or_model:str, **alterations):
         from vacask import Value # type: ignore
 
+        # TODO: Vacask defines plural e.g. setInstanceParameters which may be faster
         setter,getter = (self._cir.setInstanceParameter, self._cir.instanceParameter)\
                 if instance_or_model == 'instance'\
             else (self._cir.setModelParameter, self._cir.modelParameter)

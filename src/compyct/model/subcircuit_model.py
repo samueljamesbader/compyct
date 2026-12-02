@@ -1,12 +1,12 @@
 
 from typing import TYPE_CHECKING
 
-from compyct.definitions.testbench import Model
+from compyct.definitions.testbench import Embedding, Model, NilEmbedding
 from compyct.definitions.testbench import AlterableStructure
 
 if TYPE_CHECKING:
     from compyct.util.inspice_util import Circuit
-    from compyct.definitions.param_schema import ParamPatch
+    from compyct.definitions.param_schema import ParamPatchLike
     from compyct.definitions.param_schema import ParamDefLike
     from compyct.definitions.param_schema import ParamSchema
 
@@ -28,7 +28,8 @@ class SimplifierSubCircuitModel(SubcircuitModel):
     Note on how the parameters are handled:
       - The subcircuit wrapper line lists all independent instance parameters and all
         new model parameters and all model parameters required for evaluating other
-        model parameters, and the inner parameters defined by transformations.
+        model parameters, and the inner parameters defined by transformations, as well
+        as reaccepting externally overriden model parameters.
       - The inner model line reaccepts all inner instance params exposed by wrapper
       - The inner instance line reaccepts all inner model parameters exposed by wrapper
 
@@ -38,6 +39,7 @@ class SimplifierSubCircuitModel(SubcircuitModel):
                  new_params: dict[str,ParamDefLike],
                  transformations: dict[str, str],
                  subckt_name: str = "simplifier",
+                 embedding: Embedding = NilEmbedding(),
                  ps_kwargs: dict = {}):
         self.core_model = core_model
         self.subckt_name = subckt_name
@@ -57,7 +59,8 @@ class SimplifierSubCircuitModel(SubcircuitModel):
 
         super().__init__()
 
-    def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str], iparams: ParamPatch) -> AlterableStructure:
+    def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str],
+            iparams: ParamPatchLike, override_mparams: ParamPatchLike = {}) -> AlterableStructure:
         from compyct.util.inspice_util import new_subcircuit
         from InSpice.Spice.BasicElement import SubCircuitElement
 
@@ -69,7 +72,7 @@ class SimplifierSubCircuitModel(SubcircuitModel):
         params_on_subckt = dict(**self.param_schema.get_defaults_patch(only_keys=
                     list(self.param_schema.get_instance_params())+\
                         self._new_params+list(self._dependencies)),
-                        **self.transformations)
+                        **self.transformations,**override_mparams)
         subckt = new_subcircuit(self.subckt_name, *terminals,**params_on_subckt)
         inner_alts = self.core_model.add_to_circuit(subckt, {t:t for t in terminals},
                         iparams={k:k for k in self.core_model.param_schema.get_instance_params()
@@ -112,5 +115,5 @@ if __name__ == '__main__':
     result=repeater.run_multi()
     dcidvd.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
 
-    #from matplotlib import pyplot as plt
-    #plt.show()
+    from matplotlib import pyplot as plt
+    plt.show()

@@ -27,7 +27,7 @@ class Repeater():
         from compyct.definitions.param_schema import ParamPlace
         for (plc,addr), params in self.alterable_structure.alterable_addresses(kwargs.keys()).items():
             afunc = self.alter_instance if plc==ParamPlace.INSTANCE else self.alter_model
-            afunc(".".join(addr), **{k:v for k,v in kwargs.items() if k in params})
+            afunc(":".join(addr).lower(), **{k:v for k,v in kwargs.items() if k in params})
 
     def run_multi(self) -> Any:
         return self.ctb.process_raw_simulation_result(self.run_multi_raw())

@@ -1,11 +1,7 @@
 from typing import TYPE_CHECKING, Any, Collection, Generic, Optional, Self, TypeVar, Sequence
 
-
-
-
-
 if TYPE_CHECKING:
-    from compyct.util.inspice_util import Circuit, Simulation
+    from compyct.util.inspice_util import Circuit, SubCircuit, Simulation
     from InSpice.Probe.WaveForm import Analysis
     from compyct.simulation.repeater import Repeater
     from compyct.definitions.param_schema import ParamSchema, ParamPatch, ParamPatchLike
@@ -41,11 +37,40 @@ class AlterableStructure:
         return s
 
 class Embedding:
+    def __init__(self, subckt_name: str = "embedding"):
+        self.subckt_name = subckt_name
     def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str], dut: DUT, model: Model) -> AlterableStructure:
-        raise NotImplementedError("Embedding subclasses must implement add_to_circuit()")
+        from compyct.util.inspice_util import new_subcircuit
+        #raise NotImplementedError("Might work but not tested yet!")
+
+        # Name nets and define subcircuit
+        inner_netmap = {k:self._to_outer_name(k) for i,(k,v) in enumerate(netmap.items())}
+        circuit.subcircuit((subckt := new_subcircuit("embedding", *inner_netmap.values())))
+
+        # Add contents to subcircuit
+        alts_subckt, inner_netmap = self.populate_subcircuit_additions(subckt, inner_netmap)
+        alts_dut = dut.add_to_circuit(circuit=subckt, netmap=inner_netmap, model=model)
+
+        # Instantiate the subcircuit in the outer circuit
+        from InSpice.Spice.BasicElement import SubCircuitElement
+        inst = SubCircuitElement(circuit, "1", self.subckt_name,*netmap.values())
+
+        # Return the combined alterable structure of the subcircuit and the DUT instance
+        tmp=alts_subckt + alts_dut.nested(inst.name)
+        print(tmp)
+        return tmp
+    
+    def populate_subcircuit_additions(self, subcircuit: SubCircuit, netmap: dict[str,str]) -> tuple[AlterableStructure, dict[str,str]]:
+        raise NotImplementedError("Embedding subclasses must implement populate_subcircuit()")
+
+    def _to_outer_name(self, net: str) -> str:
+        return f"{net}_outer"
+    
 class NilEmbedding(Embedding):
-    def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str], dut: DUT, model: Model) -> AlterableStructure:
+    def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], dut: DUT, model: Model) -> AlterableStructure:
         return dut.add_to_circuit(circuit, netmap, model)
+    #def populate_subcircuit_additions(self, subcircuit: SubCircuit, netmap: dict[str,str], dut: DUT, model: Model) -> tuple[AlterableStructure, dict[str,str]]:
+    #    return AlterableStructure({}), netmap
 
 class InstanceParams: pass 
 class XtorInstanceParams:

@@ -54,10 +54,10 @@ class VaModel[PS: ParamSchema](Model):
         ThisElement= types.new_class(self.model_name,(FixedPinElement,),exec_body=populate)
 
         # Add this new element and its model statement to the Circuit
-        ThisElement(circuit,"N1",*[netmap[t] for t in self.term_order],model=self.model_name,**iparams)
+        ThisElement(circuit,"I1",*[netmap[t] for t in self.term_order],model=self.model_name,**iparams)
         self._add_model_to_circuit(circuit, override_mparams=override_mparams)
         return AlterableStructure({
-            (ParamPlace.INSTANCE,("N1",)):self.param_schema._instance_params,
+            (ParamPlace.INSTANCE,("I1",)):self.param_schema._instance_params,
             (ParamPlace.MODEL,(self.model_name,)):self.param_schema._model_params
         })
 
