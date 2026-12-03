@@ -156,12 +156,12 @@ if __name__ == '__main__':
     
     #dcidvg=DCIdVg("IdVg",RectangularSweepPlan(slice(0, 1,.1),[.05,1]))
     #repeater=dcidvg.get_repeater(dut,txmod)
-    #result=repeater.run_multi()
+    #result=repeater.run_analyses()
     #dcidvg.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
 
     #repeater.alter_addressed(u0=.5)
 
-    #result=repeater.run_multi()
+    #result=repeater.run_analyses()
     #dcidvg.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
 
 
@@ -170,13 +170,13 @@ if __name__ == '__main__':
     dcidvd=DCIdVd("IdVd",RectangularSweepPlan(slice(0,1,.1),[0,.2,.4,.6,.8,1]))
     repeater=dcidvd.get_repeater(dut,txmod)
     print(repeater.simulation)
-    result=repeater.run_multi()
+    result=repeater.run_analyses()
     dcidvd.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
 
     #repeater.alter_addressed(u0=.5) # model param
     repeater.alter_addressed(l=50e-6) # instance parameter
 
-    result=repeater.run_multi()
+    result=repeater.run_analyses()
     dcidvd.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
 
 

@@ -29,11 +29,11 @@ class Repeater():
             afunc = self.alter_instance if plc==ParamPlace.INSTANCE else self.alter_model
             afunc(":".join(addr).lower(), **{k:v for k,v in kwargs.items() if k in params})
 
-    def run_multi(self) -> Any:
-        return self.ctb.process_raw_simulation_result(self.run_multi_raw())
+    def run_analyses(self) -> Any:
+        return self.ctb.process_raw_simulation_result(self.run_analyses_raw())
 
-    def run_multi_raw(self) -> dict[str,Analysis]:
-        raise NotImplementedError("Repeater subclasses must implement run_multi_raw()")
+    def run_analyses_raw(self) -> dict[str,Analysis]:
+        raise NotImplementedError("Repeater subclasses must implement run_analyses_raw()")
     def alter_instance(self, instance:str, **alterations) -> None:
         raise NotImplementedError("Repeater subclasses must implement alter_instance()")
     def alter_model(self, model:str, **alterations) -> None:

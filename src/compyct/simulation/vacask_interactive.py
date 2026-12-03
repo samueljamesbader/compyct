@@ -73,7 +73,7 @@ class VacaskRepeater(Repeater):
         # TODO
         return simulation
 
-    def run_multi_raw(self):
+    def run_analyses_raw(self):
         from vacask import InterpreterExitStatus # type: ignore
         from InSpice.Spice.Vacask.RawFile import VacaskRawFile
         with contextlib.chdir(self._tmp_dir):

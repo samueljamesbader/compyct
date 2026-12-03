@@ -110,7 +110,7 @@ if __name__ == '__main__':
     dcidvd=DCIdVd("IdVd",RectangularSweepPlan(slice(0,1,.1),[1]))
     repeater=dcidvd.get_repeater(dut,simpmod)
     print(repeater.simulation)
-    result=repeater.run_multi()
+    result=repeater.run_analyses()
     dcidvd.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
 
     from matplotlib import pyplot as plt

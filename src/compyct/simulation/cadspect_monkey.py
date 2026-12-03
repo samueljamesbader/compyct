@@ -170,7 +170,7 @@ class CadSpectSimulator(Simulator):
     def simulation(self, circuit, **kwargs):
         return CadSpectSimulation(self, circuit, **kwargs)
 
-    # Skip straight to a run_multi implementation
+    # Skip straight to a run_analyses implementation
     #def run(self, simulation, *args, **kwargs):
     #    tmp_dir = tempfile.mkdtemp()
     #    try:
