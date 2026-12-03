@@ -97,21 +97,27 @@ if __name__ == "__main__":
     import dotenv; dotenv.load_dotenv()
     from compyct.examples.trivial_xtor_defs import get_trivial_xtor_model
     from compyct.util.inspice_util import new_circuit
-    from compyct.definitions.testbench import PDUT, DUT
+    from compyct.definitions.testbench import Model, AlterableStructure, NilEmbedding
+    if TYPE_CHECKING:
+        from compyct.definitions.param_schema import ParamPatchLike
     txmod = get_trivial_xtor_model()
-    dut = PDUT({},ref=txmod)
-
-    class ResNetDUT(DUT):
-        def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], model: Model) -> AlterableStructure:
+    dut = txmod.get_dut()
 
 
+    @Model.from_populate_function(['g', 'd', 's'])
+    def resistor_network(circuit: Circuit,
+                    Rg: float = 1, Rd: float = 1, Rs: float = 1):
+        circuit.R('g',netmap['g'], 'n', 'Rg') # type: ignore
+        circuit.R('d',netmap['d'], 'n', 'Rd') # type: ignore
+        circuit.R('s',netmap['s'], 'n', 'Rs') # type: ignore
 
 
     circuit = new_circuit("test_circuit")
     netmap = {'g': 'gate', 'd': 'drain', 's': 'source', 'b': 'source'}
-    #emb = ShuntInSeriesEmbedding(series={'d': ('R1', 100)}, shunt={('g', 'd'): ('R2', 200)})
-    emb = SeriesInShuntEmbedding(series={'d': ('R1', 100)}, shunt={('g', 'd'): ('R2', 200)})
-    #emb = SeriesEmbedding(series={'d': ('R1', 100)})
-    #emb = ShuntEmbedding(shunt={('g', 'd'): ('R2', 200)})
-    alts = emb.add_to_circuit(circuit, netmap, dut=dut, model=txmod)
+    ##emb = ShuntInSeriesEmbedding(series={'d': ('R1', 100)}, shunt={('g', 'd'): ('R2', 200)})
+    #emb = SeriesInShuntEmbedding(series={'d': ('R1', 100)}, shunt={('g', 'd'): ('R2', 200)})
+    ##emb = SeriesEmbedding(series={'d': ('R1', 100)})
+    ##emb = ShuntEmbedding(shunt={('g', 'd'): ('R2', 200)})
+    emb = NilEmbedding()
+    alts = emb.add_to_circuit(circuit, netmap, dut=dut, model=resistor_network)
     print(circuit)

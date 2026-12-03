@@ -1,11 +1,12 @@
-from typing import TYPE_CHECKING, Any, Collection, Generic, Optional, Self, TypeVar, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Collection, Generic, Optional, Self, TypeVar, Sequence
+
 
 if TYPE_CHECKING:
     from compyct.util.inspice_util import Circuit, SubCircuit, Simulation
     from InSpice.Probe.WaveForm import Analysis
     from compyct.simulation.repeater import Repeater
     from compyct.definitions.param_schema import ParamSchema, ParamPatch, ParamPatchLike
-    from compyct.definitions.param_schema import ParamPlace
+    from compyct.definitions.param_schema import ParamPlace, ParamDefLike
 
 class BenchData: 
     dut: DUT
@@ -56,9 +57,7 @@ class Embedding:
         inst = SubCircuitElement(circuit, "1", self.subckt_name,*netmap.values())
 
         # Return the combined alterable structure of the subcircuit and the DUT instance
-        tmp=alts_subckt + alts_dut.nested(inst.name)
-        print(tmp)
-        return tmp
+        return alts_subckt + alts_dut.nested(inst.name)
     
     def populate_subcircuit_additions(self, subcircuit: SubCircuit, netmap: dict[str,str]) -> tuple[AlterableStructure, dict[str,str]]:
         raise NotImplementedError("Embedding subclasses must implement populate_subcircuit()")
@@ -77,10 +76,75 @@ class XtorInstanceParams:
     def norm_width(self) -> float|None: ...
 
 class Model[PS: ParamSchema]:
-    param_schema: PS
+    def __init__(self, model_name: str, term_order: list[str], param_schema: PS):
+        self.model_name = model_name
+        self.term_order = term_order
+        self.param_schema: PS = param_schema
+
     def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str],
                        iparams: ParamPatchLike, override_mparams: ParamPatchLike = {}) -> AlterableStructure:
         raise NotImplementedError("Model subclasses must implement add_to_circuit()")
+
+    def get_dut(self, iparams:ParamPatchLike = {}) -> PDUT:
+        return PDUT(iparams, ref=self)
+
+    @staticmethod
+    def from_populate_function(term_order: list[str]):
+        """Build a model given a function to populate the model's subcircuit.
+
+        The decorator factory takes the terminal order of the model as an argument.
+
+        The decorated function should take the following positional argument:
+            circuit: the circuit onto which to populate components
+        And then the model-specific parameters, type-annotated, as keyword arguments.
+        All arguments must have default values and be type-annotated as float, int, or str.
+        The arguments will become the instance parameters of the model.
+        """
+        import inspect
+        from annotationlib import Format
+        def build_model(func:Callable) -> Model:
+            # Inspect the function arguments
+            sig = inspect.signature(func, annotation_format=Format.FORWARDREF)
+            params = list(sig.parameters.values())
+            assert params and params[0].name == "circuit", \
+                "First argument of populate function must be named 'circuit', " \
+                f"got {f"'{params[0].name}'" if params else 'no arguments'}"
+
+            # Build a ParamSchema from the remaining (model-specific) arguments
+            pdict: dict[str, ParamDefLike] = {}
+            for param in params[1:]:
+                dtype = param.annotation
+                if dtype not in (float, int, str):
+                    raise TypeError(f"Parameter '{param.name}' of {func.__name__} must be annotated "
+                                    f"as float, int, or str, got {dtype!r}")
+                if param.default is inspect.Parameter.empty:
+                    raise TypeError(f"Parameter '{param.name}' of {func.__name__} must have a default value")
+                pdict[param.name] = ParamDef(default=dtype(param.default), dtype=dtype)
+            param_schema = ParamSchema(func.__name__, pdict)
+
+            class ModelFromFunc(Model):
+                def __init__(self):
+                    super().__init__(func.__name__, term_order, param_schema)
+                    self.populate_func = func
+                def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str],
+                       iparams: ParamPatchLike, override_mparams: ParamPatchLike = {}) -> AlterableStructure:
+                    from compyct.util.inspice_util import new_subcircuit
+                    from compyct.definitions.param_schema import ParamPlace
+                    if len(override_mparams) > 0:
+                        raise NotImplementedError(f"{self.model_name} has no MODEL parameters, only INSTANCE parameters.")
+
+                    # Build the subcircuit
+                    circuit.subcircuit((subckt := new_subcircuit(self.model_name, *self.term_order, **param_schema.get_defaults_patch())))
+                    self.populate_func(subckt)
+
+                    # Instantiate the subcircuit in the outer circuit
+                    from InSpice.Spice.BasicElement import SubCircuitElement
+                    inst = SubCircuitElement(circuit, "1", self.model_name,*[netmap[t] for t in self.term_order],**iparams)
+
+                    return AlterableStructure({(ParamPlace.INSTANCE,inst.name): frozenset(self.param_schema.get_instance_params())})
+
+            return ModelFromFunc()
+        return build_model
 
 class DUT:
     """A DUT represents a particular device to be tested."""
@@ -111,7 +175,7 @@ class XtorDUT[PS: XtorParamSchema](PDUT):
     def norm_width(self) -> float|None:
         return self.iparams.param_schema.norm_width(self.iparams)
 
-from compyct.definitions.param_schema import ParamSchema, ParamPatch
+from compyct.definitions.param_schema import ParamSchema, ParamPatch, ParamDef
 class XtorParamSchema(ParamSchema):
     
     def __init__(self,*args, norm_width_expr:str|None = None,**kwargs):

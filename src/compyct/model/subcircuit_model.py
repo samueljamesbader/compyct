@@ -8,7 +8,6 @@ if TYPE_CHECKING:
     from compyct.util.inspice_util import Circuit
     from compyct.definitions.param_schema import ParamPatchLike
     from compyct.definitions.param_schema import ParamDefLike
-    from compyct.definitions.param_schema import ParamSchema
 
 
 class SubcircuitModel(Model):
@@ -48,16 +47,15 @@ class SimplifierSubCircuitModel(SubcircuitModel):
         core_pdict = dict(**new_params,
                           **{k: v for k, v in core_pdict.items()
                              if k not in transformations and k not in new_params})
-        self.param_schema:ParamSchema = type(core_model.param_schema)(
-            core_model.param_schema.name+ "_simplified", core_pdict, **ps_kwargs)
+        super().__init__(model_name=subckt_name, term_order=core_model.term_order,
+                         param_schema=type(core_model.param_schema)(
+                             core_model.param_schema.name+ "_simplified", core_pdict, **ps_kwargs))
         self._dependencies = set()
         for tto,tfro in transformations.items():
             self._dependencies|=set(self.param_schema.setup_expr(tto, tfro))
         
         self._new_params = list(new_params.keys())
         self.transformations = transformations
-
-        super().__init__()
 
     def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str],
             iparams: ParamPatchLike, override_mparams: ParamPatchLike = {}) -> AlterableStructure:
