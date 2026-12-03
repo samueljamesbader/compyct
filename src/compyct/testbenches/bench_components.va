@@ -1,0 +1,80 @@
+// Testbench components.
+// See docs/source/bench_components.md for schematics and discussion.
+
+`include "disciplines.vams"
+`include "constants.vams"
+
+// Ideal bias tee, simple version.
+//
+// Static analyses (DC / operating point), analysis("static") == 1:
+//   - DC feed  (dc <-> rfdc): exact short
+//   - DC block (rf <-> rfdc): exact open
+// Non-static analyses:
+//   - DC feed  (dc <-> rfdc): exact open
+//   - DC block (rf <-> rfdc): exact short
+//
+// Correct for DC/OP and small-signal (AC, S-parameter, noise) analyses.
+// NOT TRANSIENT-SAFE: in transient (or other large-signal non-static analyses,
+// e.g. harmonic balance) the DC bias is lost -- rfdc snaps to V(rf) and the
+// DC feed current drops to zero at t=0. Use bias_tee2 for that.
+module bias_tee1(dc, rf, rfdc);
+    inout dc, rf, rfdc;
+    electrical dc, rf, rfdc;
+
+    branch (dc, rfdc) dcfeed;
+    branch (rf, rfdc) rffeed;
+
+    analog begin
+        if (analysis("static")) begin
+            V(dcfeed) <+ 0;
+            I(rffeed) <+ 0;
+        end else begin
+            I(dcfeed) <+ 0;
+            V(rffeed) <+ 0;
+        end
+    end
+endmodule
+
+// Ideal bias tee, transient-safe version (infinite L / infinite C).
+//
+// Static analyses (DC / operating point), analysis("static") == 1:
+//   - DC feed  (dc <-> rfdc): exact short
+//   - DC block (rf <-> rfdc): exact open
+//   The DC voltage across the block and the DC current through the feed are
+//   "sampled" onto internal hold nodes.
+//
+// Non-static analyses (AC, noise, transient, ...):
+//   - DC block: voltage source equal to the held DC voltage
+//               -> small-signal short, keeps the DC bias in transient
+//   - DC feed:  current source equal to the held DC current
+//               -> small-signal open, keeps the DC bias in transient
+//   The hold nodes see only a ddt() term (a 1 F capacitor to ground; the value
+//   is irrelevant since no current ever reaches them), so they keep their
+//   operating-point value in transient and have zero small-signal value in AC.
+//
+// Caveat: an AC analysis at exactly f = 0 is singular (the hold nodes are then
+// undetermined). Transient without an initial operating point starts the hold
+// nodes at 0.
+module bias_tee2(dc, rf, rfdc);
+    inout dc, rf, rfdc;
+    electrical dc, rf, rfdc;
+    electrical rffeed_vhold;   // V = DC voltage across the block [V]
+    electrical dcfeed_ihold;   // V = DC current through the feed [A, numerically]
+
+    branch (dc, rfdc) dcfeed;
+    branch (rf, rfdc) rffeed;
+
+    analog begin
+        if (analysis("static")) begin
+            V(dcfeed)       <+ 0;
+            I(rffeed)       <+ 0;
+            V(rffeed_vhold) <+ V(rffeed);
+            V(dcfeed_ihold) <+ I(dcfeed);
+        end else begin
+            V(rffeed)       <+ V(rffeed_vhold);
+            I(dcfeed)       <+ V(dcfeed_ihold);
+            I(rffeed_vhold) <+ ddt(V(rffeed_vhold));
+            I(dcfeed_ihold) <+ ddt(V(dcfeed_ihold));
+        end
+    end
+endmodule

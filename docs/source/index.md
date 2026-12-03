@@ -18,6 +18,7 @@ environment and building these docs.
 :caption: Contents
 
 concepts
+bench_components
 developers
 API Reference <api/compyct>
 ```
