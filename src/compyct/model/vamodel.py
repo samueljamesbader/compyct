@@ -16,17 +16,57 @@ if TYPE_CHECKING:
     from InSpice.Spice.Spectre import SpectreContext
     from compyct.util.misc_util import YAMLLike
     from compyct.definitions.testbench import ParamPatchLike
+
+def register_va(context: SpectreContext|None, vafile: PathLike, override_osdi: PathLike|None = None):
+    pass
+
+def add_va_to_circuit(circuit: Circuit, vafile: PathLike,
+                      model_name: str, model_type: str,
+                      override_mparams: ParamPatchLike = {},
+                      preexisting_check_id: int|None = None,
+                      override_osdi: PathLike|None = None) -> None:
+
+    # Check if a model with the same name has already been defined
+    # corresponding to an instance that is not this one
+    if (preexisting:=circuit._models.get(model_name)):
+        if getattr(preexisting,'parent_vamodel',None)!=preexisting_check_id:
+            raise NameError(f"Model {model_name} already defined")
+        else: return
+
+    from compyct.model.osdi_compilation import get_confirmed_osdi_path
+    osdi_file = override_osdi or get_confirmed_osdi_path(vafile)
+
+    # Build the InSpice Model for this model statement
+    from InSpice.Spice.Netlist import DeviceModel
+    class VaModelModel(DeviceModel):
+
+        # To enable the above check for preexisting models
+        parent_vamodel = preexisting_check_id
+
+        # Define spectre-style output
+        def to_spectre(self, context:SpectreContext|None=None):
+            """Return the Spectre model declaration."""
+            from InSpice.Spice.Spectre import spectre_identifier
+
+            if context is not None: context.register_osdi(osdi_file)
+            else: warnings.warn(f"Expected non-None context to register OSDI file {osdi_file}")
+
+            # Form statement line (note: should not be needed for cadspect)
+            name = spectre_identifier(self._name)
+            param_str = ' '.join(f'{k}={v}' for k, v in self._parameters.items())
+            return f"model {name} {self._model_type} {param_str}".strip()
+
+    # Add the model to the Circuit
+    circuit._models[model_name]=VaModelModel(model_name, model_type, **override_mparams)
     
 
 class VaModel[PS: ParamSchema](Model):
     def __init__(self, model_name: str, model_type: str, vafile: Path, term_order: list[str],
                  prefix: str, param_schema: PS, osdifile: Path|None):
-        self.model_name = model_name
+        super().__init__(model_name=model_name, term_order=term_order, param_schema=param_schema)
         self.model_type = model_type
         self.vafile = vafile
-        self.term_order = term_order
         self.prefix = prefix
-        self.param_schema: PS = param_schema
 
         self._osdi_file = osdifile
         self._added_model_to_circuit = False
@@ -53,50 +93,17 @@ class VaModel[PS: ParamSchema](Model):
                 ns['multiplicity'] = IntKeyParameter('m', spectre_name='$mfactor', spectre_default=1)
         ThisElement= types.new_class(self.model_name,(FixedPinElement,),exec_body=populate)
 
-        # Add this new element and its model statement to the Circuit
+        # Add this new element to the Circuit
         ThisElement(circuit,"I1",*[netmap[t] for t in self.term_order],model=self.model_name,**iparams)
-        self._add_model_to_circuit(circuit, override_mparams=override_mparams)
+
+        # Add the model statement/va-include/osdi-include as needed
+        add_va_to_circuit(circuit,self.vafile,self.model_name,self.model_type,
+           override_mparams=override_mparams,preexisting_check_id=id(self),override_osdi=self.osdi_file)
+        
         return AlterableStructure({
             (ParamPlace.INSTANCE,("I1",)):self.param_schema._instance_params,
             (ParamPlace.MODEL,(self.model_name,)):self.param_schema._model_params
         })
-
-    def _add_model_to_circuit(self, circuit: Circuit, override_mparams: ParamPatchLike = {}) -> None:
-
-        # Check if a model with the same name has already been defined
-        # corresponding to an instance that is not this one
-        if (preexisting:=circuit._models.get(self.model_name)):
-            if getattr(preexisting,'parent_vamodel',None)!=id(self):
-                raise NameError(f"Model {self.model_name} already defined")
-            else: return
-
-        osdi_file = self.osdi_file
-        # Build the InSpice Model for this model statement
-        from InSpice.Spice.Netlist import DeviceModel
-        class VaModelModel(DeviceModel):
-
-            # To enable the above check for preexisting models
-            parent_vamodel = id(self)
-
-            # Define spectre-style output
-            def to_spectre(self, context:SpectreContext|None=None):
-                """Return the Spectre model declaration."""
-                from InSpice.Spice.Spectre import spectre_identifier
-
-                # This model requires the OSDI
-                if context is not None:
-                    #print(f"REGISTERING OSDI: {osdi_file}")
-                    context.register_osdi(osdi_file)
-                else:
-                    print("WHAT???")
-
-                # Form statement line
-                name = spectre_identifier(self._name)
-                param_str = ' '.join(f'{k}={v}' for k, v in self._parameters.items())
-                return f"model {name} {self._model_type} {param_str}".strip()
-
-        # Add the model to the Circuit
-        circuit._models[self.model_name]=VaModelModel(self.model_name,self.model_type, **override_mparams)
 
     @classmethod
     def from_va_file(cls, vapath: Path, ps_yaml: YAMLLike|None = None,
