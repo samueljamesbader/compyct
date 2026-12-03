@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING, Optional
 
 from compyct.definitions.testbench import TestBench, DUT, Model, XtorDUT
 from compyct.util.inspice_util import new_circuit, simulation_from_circuit
-from compyct.definitions.sweep import SweepPlan, SingleUniformSweep, SweepPlan
+from compyct.definitions.sweep import SweepPlan, LinSweep1D, SweepPlan
 
 if TYPE_CHECKING:
     from typing import Mapping
@@ -47,8 +47,8 @@ class DCSweepTB(TestBench):
 
         simulation = simulation_from_circuit(circuit)
         for isweep,(outer_val, sweep) in enumerate(self._sweep_plan.iter_sweeps()):
-            if not isinstance(sweep,SingleUniformSweep):
-                raise NotImplementedError(f"{self.name} currently only implemented for uniform sweeps")
+            if not isinstance(sweep,LinSweep1D):
+                raise NotImplementedError(f"{self.name} currently only implemented for linear sweeps")
             simulation.alter_instance(f"v{self.outer}",dc=outer_val)
             simulation.dc(**{f'v{self.inner}':sweep.to_slice()}, run=False, analysis_name=f'dcswp{isweep}')
         return simulation, alts
@@ -132,7 +132,7 @@ class DCIdVd(DCSweepTB):
     #def get_analyses(self,simulation):
     #    analyses = []
     #    for _outer_val, sweep in self._sweep_plan.iter_sweeps():
-    #        if not isinstance(sweep, SingleUniformSweep):
+    #        if not isinstance(sweep, LinSweep1D):
     #            raise NotImplementedError("DCIdVg only supports uniform sweeps for now.")
     #        analyses.append(simulation.dc(vgate=sweep.to_slice()))
     #    return analyses
