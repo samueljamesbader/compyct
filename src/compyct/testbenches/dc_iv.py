@@ -1,23 +1,35 @@
 
-from typing import TYPE_CHECKING, Optional
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Callable, Final, Optional
 
 from compyct.definitions.testbench import TestBench, DUT, Model, XtorDUT
 from compyct.util.inspice_util import new_circuit, simulation_from_circuit
 from compyct.definitions.sweep import SweepPlan, LinSweep1D, SweepPlan
+from compyct.definitions.testbench import Result
 
 if TYPE_CHECKING:
     from typing import Mapping
     import numpy as np
     from numpy.typing import NDArray
-    from InSpice.Probe.WaveForm import Analysis
     from compyct.util.inspice_util import Circuit, Simulation
-    from compyct.definitions.testbench import AlterableStructure
-    type RawResult = dict[str,Analysis]
-    type Result = dict[float,dict[str,NDArray[np.float64]]]
+    from compyct.definitions.testbench import AlterableStructure, Result, RawResult
+    from compyct.definitions.param_schema import ParamPatchLike
+    from InSpice.Probe.WaveForm import Analysis
+    #type Result = dict[float,dict[str,NDArray[np.float64]]]
 
-class DCSweepTB(TestBench):
+@dataclass(kw_only=True)
+class DCSweepTBResult(Result):
+    data: dict[float, dict[str, np.ndarray]]
+    testbench_class: type[DCSweepTB]
+    name: str
+    sign: int
     inner: str
     outer: str
+    
+class DCSweepTB(TestBench[DCSweepTBResult]):
+    inner: str
+    outer: str
+
     def __init__(self, name:str, sweep_plan: SweepPlan, 
                     biases: Mapping[str, str|float], sign: int):
         super().__init__(name)
@@ -30,7 +42,8 @@ class DCSweepTB(TestBench):
         self._biases = biases
         self._sign = sign
 
-    def get_simulation(self, dut: DUT, model: Model) -> tuple[Simulation, AlterableStructure]:
+    def get_simulation(self, dut: DUT, model: Model,
+                       override_mparams: ParamPatchLike = {}) -> tuple[Simulation, AlterableStructure]:
         circuit = new_circuit(self.name)
         netmap={}
         for term, voltage_or_net in self._biases.items():
@@ -43,7 +56,7 @@ class DCSweepTB(TestBench):
             elif voltage_or_net == 'gnd': 
                 netmap[term] = circuit.gnd
 
-        alts=self.embedding.add_to_circuit(circuit, netmap, dut, model)
+        alts=self.embedding.add_to_circuit(circuit, netmap, dut, model, override_mparams=override_mparams)
 
         simulation = simulation_from_circuit(circuit)
         for isweep,(outer_val, sweep) in enumerate(self._sweep_plan.iter_sweeps()):
@@ -53,7 +66,8 @@ class DCSweepTB(TestBench):
             simulation.dc(**{f'v{self.inner}':sweep.to_slice()}, run=False, analysis_name=f'dcswp{isweep}')
         return simulation, alts
     
-    def process_raw_simulation_result(self, raw_result: RawResult, dut: XtorDUT) -> Result:
+    resultant: type[DCSweepTBResult] = DCSweepTBResult
+    def process_raw_simulation_result(self, raw_result: RawResult, dut: XtorDUT) -> DCSweepTBResult:
         import numpy as np
         W = dut.norm_width()
         s='-' if self._sign<0 else ''
@@ -66,41 +80,49 @@ class DCSweepTB(TestBench):
                 swdict[f'V_{trm[0].upper()} [V]'] =  np.asarray(getattr(raw_result[f'dcswp{isweep}'],f'{trm}'))
                 if W is not None:
                     swdict[f'{s}I_{trm[0].upper()}/W [A/m]'] = swdict[f'{s}I_{trm[0].upper()} [A]'] / W
-        return result
+        return self.resultant(data=result, testbench_class=self.__class__, name=self.name, sign=self._sign, inner=self.inner, outer=self.outer)
 
-    def _quickplot_mpl(self, result_main: Optional[Result], result_ref: Optional[Result],
-                       yscale: str, ax=None, normalize_y=False):
+    @classmethod
+    def quickplot_mpl(cls, result_main: DCSweepTBResult|None,
+                      result_ref: DCSweepTBResult|None = None,
+                      yscale: str='linear', ax=None, normalize_y=False):
+        res = result_ref or result_main
+        assert res is not None, "At least one of result_main or result_ref must be provided"
+
         import numpy as np
         import matplotlib.pyplot as plt
+        res_main = result_main.data if result_main is not None else {}
+        res_ref = result_ref.data if result_ref is not None else {}
 
         if ax is None:
             _, ax = plt.subplots()
-        s = '-' if self._sign < 0 else ''
-        xkey = f'V_{self.inner[0].upper()} [V]'
+        s = '-' if res.sign < 0 else ''
+        xkey = f'V_{res.inner[0].upper()} [V]'
         ykey = f'{s}I_D/W [A/m]' if normalize_y else f'{s}I_D [A]'
-        olabel = f'V_{self.outer[0].upper()}'
+        olabel = f'V_{res.outer[0].upper()}'
 
-        outer_vals = sorted(set(result_main or {}) | set(result_ref or {}))
+        outer_vals = sorted(set(res_main.keys()) | set(res_ref.keys()))
         colors = plt.get_cmap('viridis')(np.linspace(0, .9, max(len(outer_vals), 1)))
         for color, outer_val in zip(colors, outer_vals):
             label = f'{olabel} = {outer_val:g} V'
-            if result_ref is not None and outer_val in result_ref:
-                r = result_ref[outer_val]
+            if outer_val in res_ref:
+                r = res_ref[outer_val]
                 y = np.abs(r[ykey]) if yscale == 'log' else r[ykey]
                 ax.plot(r[xkey], y, '.', color=color,
-                        label=(None if result_main and outer_val in result_main else label))
-            if result_main is not None and outer_val in result_main:
-                r = result_main[outer_val]
+                        label=(None if res_main and outer_val in res_main else label))
+            if outer_val in res_main:
+                r = res_main[outer_val]
                 y = np.abs(r[ykey]) if yscale == 'log' else r[ykey]
                 ax.plot(r[xkey], y, '-', color=color, label=label)
 
         ax.set_yscale(yscale)
         ax.set_xlabel(xkey)
         ax.set_ylabel(f'|{ykey}|' if yscale == 'log' else ykey)
-        ax.set_title(self.name)
+        ax.set_title(res.name)
         if outer_vals:
             ax.legend()
         return ax
+
 
 class DCIdVg(DCSweepTB):
     DEFAULT_MAPPING = {'g':'gate', 'd':'drain', 'b':'gnd', 's':'gnd'}
@@ -109,10 +131,11 @@ class DCIdVg(DCSweepTB):
 
     def __init__(self, name:str, sweep_plan: SweepPlan,
                     biases: Mapping[str, str|float]=DEFAULT_MAPPING, pol='n'):
-        super().__init__(name=name, sweep_plan=sweep_plan, biases=biases, sign = (-1 if pol=='p' else 1))
-
-    def quickplot_mpl(self, result_main: Optional[Result], result_ref: Optional[Result], ax=None, normalize_y:bool=False):
-        return self._quickplot_mpl(result_main, result_ref, yscale='log', ax=ax, normalize_y=normalize_y)
+        super().__init__(name=name, sweep_plan=sweep_plan, biases=biases,
+                         sign = (-1 if pol=='p' else 1))
+    @classmethod
+    def quickplot_mpl(cls,*args,**kwargs):
+        return super().quickplot_mpl(*args,**({'yscale': 'log', **kwargs}))
 
 class DCIdVd(DCSweepTB):
     DEFAULT_MAPPING = {'g':'gate', 'd':'drain', 'b':'gnd', 's':'gnd'}
@@ -121,21 +144,13 @@ class DCIdVd(DCSweepTB):
 
     def __init__(self, name:str, sweep_plan: SweepPlan, 
                     biases: Mapping[str, str|float]=DEFAULT_MAPPING, pol='n'):
-        super().__init__(name=name, sweep_plan=sweep_plan, biases=biases, sign = (-1 if pol=='p' else 1))
+        super().__init__(name=name, sweep_plan=sweep_plan, biases=biases,
+                         sign = (-1 if pol=='p' else 1))
 
-    def quickplot_mpl(self, result_main: Optional[Result], result_ref: Optional[Result], ax=None, normalize_y:bool=False):
-        return self._quickplot_mpl(result_main, result_ref, yscale='linear', ax=ax, normalize_y=normalize_y)
+    @classmethod
+    def quickplot_mpl(cls,*args,**kwargs):
+        return super().quickplot_mpl(*args,**({'yscale': 'linear', **kwargs}))
 
-
-    #def analyze_simulation_result#()
-
-    #def get_analyses(self,simulation):
-    #    analyses = []
-    #    for _outer_val, sweep in self._sweep_plan.iter_sweeps():
-    #        if not isinstance(sweep, LinSweep1D):
-    #            raise NotImplementedError("DCIdVg only supports uniform sweeps for now.")
-    #        analyses.append(simulation.dc(vgate=sweep.to_slice()))
-    #    return analyses
 
 if __name__ == '__main__':
     from dotenv import load_dotenv; load_dotenv()
@@ -154,31 +169,23 @@ if __name__ == '__main__':
     #txmod = VaModel('txtor','trivial_xtor',vafile=vapath,term_order=['d','g','s','b'],prefix='M',param_schema=txps)
 
     
-    #dcidvg=DCIdVg("IdVg",RectangularSweepPlan(slice(0, 1,.1),[.05,1]))
-    #repeater=dcidvg.get_repeater(dut,txmod)
-    #result=repeater.run_analyses()
-    #dcidvg.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
-
-    #repeater.alter_addressed(u0=.5)
-
-    #result=repeater.run_analyses()
-    #dcidvg.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
-
-
-    
+    dcidvg=DCIdVg("IdVg",RectangularSweepPlan(slice(0, 1,.1),[.05,1]))
+    result=dcidvg.run_isolated_sim(dut, txmod)
+    result.quickplot_mpl(normalize_y=True)
 
     dcidvd=DCIdVd("IdVd",RectangularSweepPlan(slice(0,1,.1),[0,.2,.4,.6,.8,1]))
     repeater=dcidvd.get_repeater(dut,txmod)
     print(repeater.simulation)
     result=repeater.run_analyses()
-    dcidvd.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
+    result.quickplot_mpl(normalize_y=True)
 
     #repeater.alter_addressed(u0=.5) # model param
     repeater.alter_addressed(l=50e-6) # instance parameter
 
     result=repeater.run_analyses()
-    dcidvd.quickplot_mpl(result_main=result,result_ref=None, normalize_y=True)
+    result.quickplot_mpl(normalize_y=True)
 
-
+    result=dcidvd.run_isolated_sim(dut, txmod)
+    result.quickplot_mpl(normalize_y=True)
 
     import matplotlib.pyplot as plt; plt.show()

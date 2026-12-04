@@ -1,4 +1,5 @@
-from typing import TYPE_CHECKING, Any, Callable, Collection, Generic, Optional, Self, TypeVar, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Callable, Collection, Final, Generic, Optional, Self, TypeVar, Sequence
 
 
 if TYPE_CHECKING:
@@ -7,6 +8,7 @@ if TYPE_CHECKING:
     from compyct.simulation.repeater import Repeater
     from compyct.definitions.param_schema import ParamSchema, ParamPatch, ParamPatchLike
     from compyct.definitions.param_schema import ParamPlace, ParamDefLike
+    type RawResult = dict[str,Analysis]
 
 class BenchData: 
     dut: DUT
@@ -40,7 +42,8 @@ class AlterableStructure:
 class Embedding:
     def __init__(self, subckt_name: str = "embedding"):
         self.subckt_name = subckt_name
-    def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str], dut: DUT, model: Model) -> AlterableStructure:
+    def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str], dut: DUT, model: Model,
+                       override_mparams: ParamPatchLike = {}) -> AlterableStructure:
         from compyct.util.inspice_util import new_subcircuit
         #raise NotImplementedError("Might work but not tested yet!")
 
@@ -50,7 +53,8 @@ class Embedding:
 
         # Add contents to subcircuit
         alts_subckt, inner_netmap = self.populate_subcircuit_additions(subckt, inner_netmap)
-        alts_dut = dut.add_to_circuit(circuit=subckt, netmap=inner_netmap, model=model)
+        alts_dut = dut.add_to_circuit(circuit=subckt, netmap=inner_netmap, model=model,
+                                      override_mparams=override_mparams)
 
         # Instantiate the subcircuit in the outer circuit
         from InSpice.Spice.BasicElement import SubCircuitElement
@@ -66,8 +70,9 @@ class Embedding:
         return f"{net}_outer"
     
 class NilEmbedding(Embedding):
-    def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], dut: DUT, model: Model) -> AlterableStructure:
-        return dut.add_to_circuit(circuit, netmap, model)
+    def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], dut: DUT, model: Model,
+                       override_mparams: ParamPatchLike = {}) -> AlterableStructure:
+        return dut.add_to_circuit(circuit, netmap, model, override_mparams=override_mparams)
     #def populate_subcircuit_additions(self, subcircuit: SubCircuit, netmap: dict[str,str], dut: DUT, model: Model) -> tuple[AlterableStructure, dict[str,str]]:
     #    return AlterableStructure({}), netmap
 
@@ -148,7 +153,8 @@ class Model[PS: ParamSchema]:
 
 class DUT:
     """A DUT represents a particular device to be tested."""
-    def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], model: Model) -> AlterableStructure:
+    def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], model: Model,
+                       override_mparams: ParamPatchLike = {}) -> AlterableStructure:
         raise NotImplementedError("DUT subclasses must implement add_to_circuit()")
     
 class PDUT[PS: ParamSchema](DUT):
@@ -169,8 +175,9 @@ class PDUT[PS: ParamSchema](DUT):
             else: raise Exception("iparams is not a ParamPatch, "\
                   "and no ParamSchema or Model reference provided to interpret.")
         self.iparams = iparams
-    def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], model: Model) -> AlterableStructure:
-        return model.add_to_circuit(circuit, netmap, self.iparams)
+    def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], model: Model,
+                       override_mparams: ParamPatchLike = {}) -> AlterableStructure:
+        return model.add_to_circuit(circuit, netmap, self.iparams, override_mparams=override_mparams)
 class XtorDUT[PS: XtorParamSchema](PDUT):
     def norm_width(self) -> float|None:
         return self.iparams.param_schema.norm_width(self.iparams)
@@ -191,7 +198,8 @@ class XtorParamSchema(ParamSchema):
 #    param_schema: XtorParamSchema
 #    def norm_width(self): return self.param_schema.norm_width(self)
 
-class TestBench:
+class TestBench[R: Result]:
+    resultant: type[Result]
     def __init__(self, name:str, embedding: Embedding=NilEmbedding()):
         self.name:str = name
         self.embedding = embedding
@@ -203,14 +211,39 @@ class TestBench:
     def like_data(cls, data: BenchData, *args, **kwargs) -> Self:
         raise NotImplementedError("TestBench subclasses must implement like_data()")
     
-    def get_simulation(self, dut: DUT, model: Model) -> tuple[Simulation, AlterableStructure]:
+    def get_simulation(self, dut: DUT, model: Model,
+                       override_mparams: ParamPatchLike = {}) -> tuple[Simulation, AlterableStructure]:
         raise NotImplementedError("TestBench must implement get_simulation()")
 
-    def process_raw_simulation_result(self, raw_result: dict[str,Analysis], dut: Any) -> Any:
+    def process_raw_simulation_result(self, raw_result: RawResult, dut: DUT) -> R:
         raise NotImplementedError("TestBench must implement process_raw_simulation_result()")
 
-    def get_repeater(self, dut: DUT, model: Model) -> Repeater:
-        return self.with_DUT(dut).get_repeater(model)
+    def get_repeater(self, dut: DUT, model: Model, override_mparams: ParamPatchLike = {}) -> Repeater[Self]:
+        return self.with_DUT(dut).get_repeater(model, override_mparams=override_mparams)
+    
+    def run_isolated_sim(self, dut: DUT, model: Model, override_mparams: ParamPatchLike = {}) -> R:
+        return self.with_DUT(dut).run_isolated_sim(model, override_mparams=override_mparams)
+
+    @staticmethod
+    def quickplot_mpl(result_main: R|None, result_ref: R|None = None):
+        raise NotImplementedError("TestBench subclass must implement (static) quickplot_mpl()")
+
+@dataclass(kw_only=True)
+class Result:
+    data: Any
+    testbench_class: type[TestBench[Self]]
+    def quickplot_mpl(self, main: Self|None = None, ref: Self|None = None, **kwargs) -> None:
+        """Plot the result using matplotlib.
+        
+        Shortcut for self.testbench_class.quickplot_mpl() 
+        
+        By default, uses self as the "main" plot result, but if main is provided and ref is not,
+        self will be used for "ref" plot content instead.  Additional keyword arguments are passed to
+        quickplot_mpl(), so if kwarg hints are desired, use the self.testbench_class.quickplot_mpl()
+        """
+        if main is None: main = self
+        elif ref is None: ref = self
+        self.testbench_class.quickplot_mpl(result_main=main, result_ref=ref, **kwargs)
 
 class TestBenchTemplate[TB: TestBench]:
     def __init__(self, tbclass:type[TB], *args, **kwargs):
@@ -222,16 +255,22 @@ class TestBenchTemplate[TB: TestBench]:
 
 class ConnectedTestBench[TB: TestBench]:
     def __init__(self, testbench: TB, dut: DUT):
-        self.testbench = testbench
+        self.testbench: Final = testbench
         self.dut = dut
 
-    def get_simulation(self, model: Model) -> tuple[Simulation, AlterableStructure]:
-        return self.testbench.get_simulation(self.dut, model)
+    def get_simulation(self, model: Model,
+                       override_mparams: ParamPatchLike = {}) -> tuple[Simulation, AlterableStructure]:
+        return self.testbench.get_simulation(self.dut, model, override_mparams=override_mparams)
 
-    def process_raw_simulation_result(self, raw_result: dict[str,Analysis]) -> Any:
+    def process_raw_simulation_result[R:Result](self: ConnectedTestBench[TestBench[R]], raw_result: RawResult) -> R:
         return self.testbench.process_raw_simulation_result(raw_result, dut=self.dut)
 
-    def get_repeater(self, model: Model) -> Repeater:
+    def get_repeater(self, model: Model, override_mparams: ParamPatchLike = {}) -> Repeater[TB]:
         from compyct.simulation.repeater import Repeater
-        simulation, alts = self.get_simulation(model)
+        simulation, alts = self.get_simulation(model, override_mparams=override_mparams)
         return Repeater.get_repeater(self, simulation, alts)
+
+    def run_isolated_sim[R:Result](self: ConnectedTestBench[TestBench[R]], model: Model, override_mparams: ParamPatchLike = {}) -> R:
+        simulation, alts = self.get_simulation(model, override_mparams=override_mparams)
+        return self.process_raw_simulation_result(
+            simulation.simulator.run_analyses(simulation))

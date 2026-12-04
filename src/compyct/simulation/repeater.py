@@ -1,20 +1,23 @@
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
+
+
 
 if TYPE_CHECKING:
     from compyct.util.inspice_util import Simulation
     from compyct.definitions.testbench import AlterableStructure, ConnectedTestBench
     from InSpice.Probe.WaveForm import Analysis
+    from compyct.definitions.testbench import TestBench, Result
 
-class Repeater():
-    def __init__(self, ctb: ConnectedTestBench, simulation: Simulation,
+class Repeater[TB:TestBench]():
+    def __init__(self, ctb: ConnectedTestBench[TB], simulation: Simulation,
                  alterable_structure: AlterableStructure):
-        self.ctb = ctb
+        self.ctb: Final = ctb
         self.simulation = simulation
         self.alterable_structure = alterable_structure
 
     @staticmethod
-    def get_repeater(ctb: ConnectedTestBench, simulation: Simulation,
-                     alterable_structure: AlterableStructure) -> Repeater:
+    def get_repeater[TB2:TestBench](ctb: ConnectedTestBench[TB2], simulation: Simulation,
+                     alterable_structure: AlterableStructure) -> Repeater[TB2]:
         match simulation.simulator.SIMULATOR:
             case 'vacask':
                 from compyct.simulation.vacask_interactive import VacaskRepeater
@@ -29,7 +32,7 @@ class Repeater():
             afunc = self.alter_instance if plc==ParamPlace.INSTANCE else self.alter_model
             afunc(":".join(addr).lower(), **{k:v for k,v in kwargs.items() if k in params})
 
-    def run_analyses(self) -> Any:
+    def run_analyses[R: Result](self: Repeater[TestBench[R]]) -> R:
         return self.ctb.process_raw_simulation_result(self.run_analyses_raw())
 
     def run_analyses_raw(self) -> dict[str,Analysis]:
