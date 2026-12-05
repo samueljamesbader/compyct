@@ -1,26 +1,19 @@
-
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, Final, Optional
+from typing import TYPE_CHECKING, Callable, ClassVar, Final, Optional
 
 from compyct.definitions.testbench import TestBench, DUT, Model, XtorDUT
-from compyct.util.inspice_util import new_circuit, simulation_from_circuit
 from compyct.definitions.sweep import SweepPlan, LinSweep1D, SweepPlan
 from compyct.definitions.testbench import Result
+from compyct.util.serialize import NDArrayFloat  # noqa: TC001 -- needed at runtime, see compyct.util.serialize
 
 if TYPE_CHECKING:
     from typing import Mapping
-    import numpy as np
-    from numpy.typing import NDArray
     from compyct.util.inspice_util import Circuit, Simulation
-    from compyct.definitions.testbench import AlterableStructure, Result, RawResult
+    from compyct.definitions.testbench import AlterableStructure, RawResult
     from compyct.definitions.param_schema import ParamPatchLike
     from InSpice.Probe.WaveForm import Analysis
-    #type Result = dict[float,dict[str,NDArray[np.float64]]]
 
-@dataclass(kw_only=True)
-class DCSweepTBResult(Result):
-    data: dict[float, dict[str, np.ndarray]]
-    testbench_class: type[DCSweepTB]
+class DCSweepTBResult(Result, kw_only=True):
+    data: dict[float, dict[str, NDArrayFloat]]
     name: str
     sign: int
     inner: str
@@ -44,6 +37,7 @@ class DCSweepTB(TestBench[DCSweepTBResult]):
 
     def get_simulation(self, dut: DUT, model: Model,
                        override_mparams: ParamPatchLike = {}) -> tuple[Simulation, AlterableStructure]:
+        from compyct.util.inspice_util import new_circuit, simulation_from_circuit
         circuit = new_circuit(self.name)
         netmap={}
         for term, voltage_or_net in self._biases.items():
@@ -66,7 +60,7 @@ class DCSweepTB(TestBench[DCSweepTBResult]):
             simulation.dc(**{f'v{self.inner}':sweep.to_slice()}, run=False, analysis_name=f'dcswp{isweep}')
         return simulation, alts
     
-    resultant: type[DCSweepTBResult] = DCSweepTBResult
+    resultant: ClassVar[type[DCSweepTBResult]] = DCSweepTBResult
     def process_raw_simulation_result(self, raw_result: RawResult, dut: XtorDUT) -> DCSweepTBResult:
         import numpy as np
         W = dut.norm_width()
@@ -74,13 +68,13 @@ class DCSweepTB(TestBench[DCSweepTBResult]):
 
         result={}
         for isweep,(outer_val, sweep) in enumerate(self._sweep_plan.iter_sweeps()):
-            result[outer_val]=swdict={}
+            result[float(outer_val)]=swdict={}  # float(): numpy scalars aren't serializable
             for trm in (self.inner, self.outer):
                 swdict[f'{s}I_{trm[0].upper()} [A]'] = - self._sign*np.asarray(getattr(raw_result[f'dcswp{isweep}'],f'V{trm}'))
                 swdict[f'V_{trm[0].upper()} [V]'] =  np.asarray(getattr(raw_result[f'dcswp{isweep}'],f'{trm}'))
                 if W is not None:
                     swdict[f'{s}I_{trm[0].upper()}/W [A/m]'] = swdict[f'{s}I_{trm[0].upper()} [A]'] / W
-        return self.resultant(data=result, testbench_class=self.__class__, name=self.name, sign=self._sign, inner=self.inner, outer=self.outer)
+        return self.resultant(data=result, testbench=self.registry_key(), name=self.name, sign=self._sign, inner=self.inner, outer=self.outer)
 
     @classmethod
     def quickplot_mpl(cls, result_main: DCSweepTBResult|None,

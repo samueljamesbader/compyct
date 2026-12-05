@@ -1,8 +1,11 @@
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable, Collection, Final, Generic, Optional, Self, TypeVar, Sequence
+from os import PathLike
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable, ClassVar, Collection, Final, Generic, Optional, Self, TypeVar, Sequence
 
+import msgspec
 
 if TYPE_CHECKING:
+    from compyct.util.serialize import Format
     from compyct.util.inspice_util import Circuit, SubCircuit, Simulation
     from InSpice.Probe.WaveForm import Analysis
     from compyct.simulation.repeater import Repeater
@@ -199,7 +202,38 @@ class XtorParamSchema(ParamSchema):
 #    def norm_width(self): return self.param_schema.norm_width(self)
 
 class TestBench[R: Result]:
-    resultant: type[Result]
+    registry: ClassVar[dict[str, type[TestBench]]] = {}
+    """All defined TestBench subclasses, keyed by '<module>.<qualname>'."""
+
+    resultant: ClassVar[type[Result]]
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        TestBench.registry[cls.registry_key()] = cls
+
+    @classmethod
+    def registry_key(cls) -> str:
+        return f"{cls.__module__}.{cls.__qualname__}"
+
+    @staticmethod
+    def lookup(key: str) -> type[TestBench]:
+        """Find a TestBench class by registry key, importing its module if needed."""
+        if key not in TestBench.registry:
+            import importlib
+            parts = key.split('.')
+            # The module is the longest importable prefix (qualname may itself contain dots)
+            for i in range(len(parts) - 1, 0, -1):
+                modname = '.'.join(parts[:i])
+                try:
+                    importlib.import_module(modname)
+                    break
+                except ModuleNotFoundError as e:
+                    if e.name is None or not modname.startswith(e.name): raise
+        try:
+            return TestBench.registry[key]
+        except KeyError:
+            raise KeyError(f"No TestBench class registered as {key!r}") from None
+
     def __init__(self, name:str, embedding: Embedding=NilEmbedding()):
         self.name:str = name
         self.embedding = embedding
@@ -228,10 +262,55 @@ class TestBench[R: Result]:
     def quickplot_mpl(result_main: R|None, result_ref: R|None = None):
         raise NotImplementedError("TestBench subclass must implement (static) quickplot_mpl()")
 
-@dataclass(kw_only=True)
-class Result:
+class _ResultHeader(msgspec.Struct):
+    """Just enough of a serialized Result to find out which class to decode it as."""
+    testbench: str
+
+class Result(msgspec.Struct, kw_only=True):
+    """Processed output of a TestBench simulation.
+
+    Subclasses declare their fields with accurate annotations; arrays should be
+    annotated with the NDArray types from compyct.util.serialize so that JSON
+    decoding can rebuild them (and so numpy isn't imported to define them).
+    """
     data: Any
-    testbench_class: type[TestBench[Self]]
+    testbench: str
+    """Registry key of the TestBench class that produced this result (see TestBench.registry)."""
+    schema_version: int = 1
+
+    @property
+    def testbench_class(self) -> type[TestBench[Self]]:
+        return TestBench.lookup(self.testbench)
+
+    def to_bytes(self, fmt: Format = "msgpack") -> bytes:
+        """Serialize: "msgpack" is fast and bit-exact, "json" is human-readable (see compyct.util.serialize)."""
+        from compyct.util.serialize import encode
+        return encode(self, fmt)
+
+    @classmethod
+    def from_bytes(cls, buf: bytes, fmt: Format = "msgpack") -> Self:
+        """Deserialize, as the Result subclass belonging to the stored testbench.
+
+        Called on a subclass, also checks that the stored result is of that subclass.
+        """
+        from compyct.util.serialize import decode
+        tbclass = TestBench.lookup(decode(buf, _ResultHeader, fmt).testbench)
+        rclass = tbclass.resultant
+        if not issubclass(rclass, cls):
+            raise TypeError(f"Stored result is a {rclass.__qualname__}, not a {cls.__qualname__}")
+        return decode(buf, rclass, fmt)
+
+    def save(self, path: str | PathLike, fmt: Format | None = None) -> None:
+        """Save to a file, with format inferred from the suffix (.msgpack/.mpk or .json) if not given."""
+        from compyct.util.serialize import format_from_path
+        Path(path).write_bytes(self.to_bytes(fmt or format_from_path(path)))
+
+    @classmethod
+    def load(cls, path: str | PathLike, fmt: Format | None = None) -> Self:
+        """Load a file written by save(); see from_bytes()."""
+        from compyct.util.serialize import format_from_path
+        return cls.from_bytes(Path(path).read_bytes(), fmt or format_from_path(path))
+
     def quickplot_mpl(self, main: Self|None = None, ref: Self|None = None, **kwargs) -> None:
         """Plot the result using matplotlib.
         

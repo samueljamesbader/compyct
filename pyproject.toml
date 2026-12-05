@@ -17,6 +17,7 @@ dependencies = [
     "frozendict>=2.5.1",
     "platformdirs>=4.14.3",
     "pint>=0.26.2",
+    "msgspec>=0.23.0",
 ]
 
 [project.scripts]
@@ -57,7 +58,7 @@ format = "flat"
 explicit = true
 
 [tool.pytest.ini_options]
-testpaths = ["src"]
+testpaths = ["src", "tests"]
 addopts = ["--doctest-modules"]
 doctest_optionflags = ["ELLIPSIS", "NORMALIZE_WHITESPACE"]
 
