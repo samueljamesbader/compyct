@@ -17,6 +17,50 @@ if TYPE_CHECKING:
 _module_logger = logging.getLogger(__name__)
 
 
+def _flush_c_stdio():
+    """Flush C stdio buffers (where VACASK's std::cout output sits, since it's synced with stdio)."""
+    import ctypes
+    try:
+        ctypes.CDLL(None).fflush(None)
+    except (OSError, AttributeError):
+        pass
+
+@contextlib.contextmanager
+def _stdout_fd_to_logger(logger: logging.Logger, level: int = logging.INFO):
+    """Route fd-level stdout (e.g. from in-process C++ code) according to ``logger``.
+
+    - If ``logger`` is enabled for ``level`` and stdout is a terminal, output goes straight
+      to the terminal, so VACASK can draw its live progress bar (it only does so on a TTY).
+    - Otherwise, stdout is redirected and captured, then logged at ``level`` (or dropped,
+      if the logger isn't enabled for it).  This mirrors the subprocess backend, which logs
+      VACASK's stdout at INFO.
+
+    Without this, VACASK's messages bypass Python's sys.stdout; under pytest's fd capture
+    they get buffered and only flushed at exit, after capture has ended.
+
+    Note: fd redirection is process-wide, so this is not thread-safe.
+    """
+    import sys
+    sys.stdout.flush(); _flush_c_stdio()
+    if logger.isEnabledFor(level) and os.isatty(1):
+        try:
+            yield
+        finally:
+            _flush_c_stdio()
+        return
+    saved_fd = os.dup(1)
+    with tempfile.TemporaryFile() as tmp:
+        os.dup2(tmp.fileno(), 1)
+        try:
+            yield
+        finally:
+            _flush_c_stdio()
+            os.dup2(saved_fd, 1); os.close(saved_fd)
+            tmp.seek(0)
+            if (output := tmp.read().decode('utf-8', errors='replace')):
+                logger.log(level, output.rstrip())
+
+
 
 class _VacaskPySetup():
     def __init__(self):
@@ -76,7 +120,7 @@ class VacaskRepeater(Repeater):
     def run_analyses_raw(self):
         from vacask import InterpreterExitStatus # type: ignore
         from InSpice.Spice.Vacask.RawFile import VacaskRawFile
-        with contextlib.chdir(self._tmp_dir):
+        with contextlib.chdir(self._tmp_dir), _stdout_fd_to_logger(self._logger):
             rc = self._interp.run(status=self._s)
         if not (rc == InterpreterExitStatus.EndReached): raise Exception(self._s.message())
         raw_files={name + '.raw': analysis for name, analysis in self._analyses.items()}

@@ -154,6 +154,9 @@ class DCIdVd(DCSweepTB):
 
 
 if __name__ == '__main__':
+    #import logging
+    #logging.basicConfig(level=logging.WARNING)
+    #logging.getLogger('compyct').setLevel(logging.INFO)
     from dotenv import load_dotenv; load_dotenv()
     from importlib import resources
     from compyct.model.vamodel import XtorVaModel
