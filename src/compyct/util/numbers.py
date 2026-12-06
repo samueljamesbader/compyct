@@ -1,6 +1,8 @@
 from typing import Literal
 
 
+DEFAULT_TEMP_C: float = 27
+
 def strnum2flt(strnum: str | float, flavor: Literal['spice', 'spectre'] | None = None) -> float:
     """Convert a numeric string with an optional SI-prefix suffix to a float.
 

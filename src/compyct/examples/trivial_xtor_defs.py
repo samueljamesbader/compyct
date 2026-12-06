@@ -7,6 +7,7 @@ if TYPE_CHECKING:
     from compyct.model.vamodel import XtorVaModel
     from compyct.definitions.param_schema import ParamPatch
     from compyct.definitions.testbench import XtorParamSchema
+    from compyct.definitions.testbench import Result, TestBench
 
 _txmod: XtorVaModel|None = None
 def get_trivial_xtor_model() -> XtorVaModel:
@@ -85,9 +86,47 @@ class TrivialXtor():
             vtshift=gtrap*(trap_state['VD']-trap_state['VG'])
         return w * l * cg / (1+np.exp((vt0+vtshift-VGS)/(n*vth)))
 
-    def evaluate_template(self,simtemp):
-        w=self.patch.f['w']
-        T=simtemp.temp+273.15
+    def eval_testbench[R: Result](self, tb: TestBench[R])->R:
+        from compyct.testbenches.dc_iv import DCSweepTB
+        if isinstance(tb, DCSweepTB):
+            T = tb.temp_C + 273.15
+            W = self.patch.param_schema.norm_width(self.patch)
+            s = '-' if tb._sign<0 else ''
+            for term, voltage_or_net in tb._biases.items():
+                if not (isinstance(voltage_or_net, (int, float))
+                        or voltage_or_net in (tb.inner, tb.outer, 'gnd')):
+                    raise ValueError(f"Unrecognized bias {voltage_or_net!r} for terminal {term!r}")
+
+            data: dict[float, dict[str, np.ndarray]] = {}
+            for outer_val, sweep in tb._sweep_plan.iter_sweeps():
+                inner_vals = sweep.to_numpy()
+                netvolts = {tb.inner: inner_vals, tb.outer: outer_val, 'gnd': 0.0}
+                V = {term: np.broadcast_to(netvolts.get(v, v), inner_vals.shape) # type: ignore
+                     for term, v in tb._biases.items()}
+                ID = self.ID(V['d'], V['g'], V['s'], V['b'], T, trap_state=None)
+                # Currents flowing into each DUT terminal
+                Iterm = {'d': ID, 'g': 0*ID, 's': -ID, 'b': 0*ID}
+
+                data[float(outer_val)] = swdict = {}
+                for net in (tb.inner, tb.outer):
+                    t = net[0].upper()
+                    Inet = sum((Iterm[term] for term, v in tb._biases.items() if v == net),
+                               start=np.zeros_like(inner_vals))
+                    swdict[f'{s}I_{t} [A]'] = tb._sign*Inet
+                    swdict[f'V_{t} [V]'] = np.asarray(netvolts[net], dtype=float)*np.ones_like(inner_vals)
+                    if W is not None:
+                        swdict[f'{s}I_{t}/W [A/m]'] = swdict[f'{s}I_{t} [A]'] / W
+            return tb.resultant(data=data, testbench=tb.registry_key(), name=tb.name, # type: ignore
+                                sign=tb._sign, inner=tb.inner, outer=tb.outer,
+                                temp_C=float(tb.temp_C))
+        else:
+            raise NotImplementedError(f"Evaluation for testbench type {type(tb).__name__} is not implemented")
+
+    # Below is an OLD implementation of the analog to eval_testbench
+    # based on a different framework
+    #def evaluate_template(self,simtemp):
+    #    w=self.patch.f['w']
+    #    T=simtemp.temp+273.15
         #if isinstance(simtemp,DCIdVgTemplate):
         #    results={}
         #    start,step,stop=simtemp.vg_range

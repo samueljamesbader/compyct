@@ -4,6 +4,7 @@ from compyct.definitions.testbench import TestBench, DUT, Model, XtorDUT
 from compyct.definitions.sweep import SweepPlan, LinSweep1D, SweepPlan
 from compyct.definitions.testbench import Result
 from compyct.util.serialize import NDArrayFloat  # noqa: TC001 -- needed at runtime, see compyct.util.serialize
+from compyct.util.numbers import DEFAULT_TEMP_C
 
 if TYPE_CHECKING:
     from typing import Mapping
@@ -18,14 +19,17 @@ class DCSweepTBResult(Result, kw_only=True):
     sign: int
     inner: str
     outer: str
-    
+    temp_C: float
+
 class DCSweepTB(TestBench[DCSweepTBResult]):
     inner: str
     outer: str
 
-    def __init__(self, name:str, sweep_plan: SweepPlan, 
-                    biases: Mapping[str, str|float], sign: int):
+    def __init__(self, name:str, sweep_plan: SweepPlan,
+                    biases: Mapping[str, str|float], sign: int,
+                    temp_C: float = DEFAULT_TEMP_C):
         super().__init__(name)
+        self.temp_C = temp_C
         #if (sweep_plan.inner and sweep_plan.inner!=self.inner):
         #    raise ValueError(f"Inner sweep must be {self.inner} for {self.name} testbench.")
         self._sweep_plan = sweep_plan
@@ -52,7 +56,7 @@ class DCSweepTB(TestBench[DCSweepTBResult]):
 
         alts=self.embedding.add_to_circuit(circuit, netmap, dut, model, override_mparams=override_mparams)
 
-        simulation = simulation_from_circuit(circuit)
+        simulation = simulation_from_circuit(circuit, temp_C=self.temp_C)
         for isweep,(outer_val, sweep) in enumerate(self._sweep_plan.iter_sweeps()):
             if not isinstance(sweep,LinSweep1D):
                 raise NotImplementedError(f"{self.name} currently only implemented for linear sweeps")
@@ -74,7 +78,8 @@ class DCSweepTB(TestBench[DCSweepTBResult]):
                 swdict[f'V_{trm[0].upper()} [V]'] =  np.asarray(getattr(raw_result[f'dcswp{isweep}'],f'{trm}'))
                 if W is not None:
                     swdict[f'{s}I_{trm[0].upper()}/W [A/m]'] = swdict[f'{s}I_{trm[0].upper()} [A]'] / W
-        return self.resultant(data=result, testbench=self.registry_key(), name=self.name, sign=self._sign, inner=self.inner, outer=self.outer)
+        return self.resultant(data=result, testbench=self.registry_key(), name=self.name, sign=self._sign, inner=self.inner, outer=self.outer,
+                             temp_C=float(self.temp_C))
 
     @classmethod
     def quickplot_mpl(cls, result_main: DCSweepTBResult|None,
@@ -124,9 +129,10 @@ class DCIdVg(DCSweepTB):
     outer = 'drain'
 
     def __init__(self, name:str, sweep_plan: SweepPlan,
-                    biases: Mapping[str, str|float]=DEFAULT_MAPPING, pol='n'):
+                    biases: Mapping[str, str|float]=DEFAULT_MAPPING, pol='n',
+                    temp_C: float = DEFAULT_TEMP_C):
         super().__init__(name=name, sweep_plan=sweep_plan, biases=biases,
-                         sign = (-1 if pol=='p' else 1))
+                         sign = (-1 if pol=='p' else 1), temp_C=temp_C)
     @classmethod
     def quickplot_mpl(cls,*args,**kwargs):
         return super().quickplot_mpl(*args,**({'yscale': 'log', **kwargs}))
@@ -137,9 +143,10 @@ class DCIdVd(DCSweepTB):
     outer = 'gate'
 
     def __init__(self, name:str, sweep_plan: SweepPlan, 
-                    biases: Mapping[str, str|float]=DEFAULT_MAPPING, pol='n'):
+                    biases: Mapping[str, str|float]=DEFAULT_MAPPING, pol='n',
+                    temp_C: float = DEFAULT_TEMP_C):
         super().__init__(name=name, sweep_plan=sweep_plan, biases=biases,
-                         sign = (-1 if pol=='p' else 1))
+                         sign = (-1 if pol=='p' else 1), temp_C=temp_C)
 
     @classmethod
     def quickplot_mpl(cls,*args,**kwargs):

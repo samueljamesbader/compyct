@@ -76,7 +76,7 @@ def make_dc_result(tbclass=DCIdVg):
     return DCSweepTBResult(
         data={0.05: {"V_G [V]": v, "I_D [A]": 1e-6 * v**2},
               -0.0: {"V_G [V]": v, "I_D [A]": np.full_like(v, np.nan)}},
-        testbench=tbclass.registry_key(), name="IdVg", sign=1, inner="gate", outer="drain")
+        testbench=tbclass.registry_key(), name="IdVg", sign=1, inner="gate", outer="drain", temp_C=27.0)
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

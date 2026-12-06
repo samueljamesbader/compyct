@@ -15,9 +15,14 @@ if TYPE_CHECKING:
     from InSpice.Spice.Netlist import SubCircuit as _SubCircuit
     class SubCircuit(_SubCircuit, Circuit): ...
 
-def simulation_from_circuit(circuit, sim_backend='vacask') -> Simulation:
+def simulation_from_circuit(circuit, sim_backend='vacask', temp_C: float|None = None) -> Simulation:
+    """Create a simulation of ``circuit``.
+
+    ``temp_C`` sets the circuit temperature [°C]; if None, the simulator default is used.
+    """
     from InSpice.Spice.Simulator import Simulator as _Simulator
-    return cast('Simulation',_Simulator.factory(simulator='vacask').simulation(circuit))
+    kwargs = {} if temp_C is None else {'temperature': temp_C}
+    return cast('Simulation',_Simulator.factory(simulator='vacask').simulation(circuit, **kwargs))
 
 def new_circuit(*args,**kwargs) -> Circuit:
     from InSpice.Spice.Netlist import Circuit as _Circuit
