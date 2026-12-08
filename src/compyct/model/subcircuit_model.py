@@ -58,9 +58,10 @@ class SimplifierSubCircuitModel(SubcircuitModel):
         self.transformations = transformations
 
     def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str],
-            iparams: ParamPatchLike, override_mparams: ParamPatchLike = {}) -> AlterableStructure:
+            iparams: ParamPatchLike, override_mparams: ParamPatchLike = {}, name: str|None = None) -> AlterableStructure:
         from compyct.util.inspice_util import new_subcircuit
         from InSpice.Spice.BasicElement import SubCircuitElement
+        name = name or "1"
 
         if self.subckt_name in circuit._subcircuits:
             raise NameError(f"Subcircuit {self.subckt_name} already defined")
@@ -80,7 +81,7 @@ class SimplifierSubCircuitModel(SubcircuitModel):
         circuit.subcircuit(subckt)
 
         # Instantiate the subcircuit in the outer circuit
-        inst = SubCircuitElement(circuit, "1", self.subckt_name,
+        inst = SubCircuitElement(circuit, name, self.subckt_name,
                                  *[netmap[t] for t in terminals],**iparams)
         
         # TODO: figure out mfactor for both spectre vs vacask

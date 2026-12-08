@@ -79,9 +79,10 @@ class VaModel[PS: ParamSchema](Model):
         return self._osdi_file
 
     def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str],
-                       iparams: ParamPatchLike, override_mparams: ParamPatchLike = {}) -> AlterableStructure:
+                       iparams: ParamPatchLike, override_mparams: ParamPatchLike = {}, name: str|None = None) -> AlterableStructure:
         from InSpice.Spice.Element import FixedPinElement
         from InSpice.Spice.ElementParameter import FloatKeyParameter, IntKeyParameter, ModelPositionalParameter
+        name=name or "I1"
 
         # Dynamically create a class for this element type as a child of InSpice's FixedPinElement
         def populate(ns: dict[str,Any]):
@@ -94,21 +95,22 @@ class VaModel[PS: ParamSchema](Model):
         ThisElement= types.new_class(self.model_name,(FixedPinElement,),exec_body=populate)
 
         # Add this new element to the Circuit
-        ThisElement(circuit,"I1",*[netmap[t] for t in self.term_order],model=self.model_name,**iparams)
+        ThisElement(circuit,name,*[netmap[t] for t in self.term_order],model=self.model_name,**iparams)
 
         # Add the model statement/va-include/osdi-include as needed
         add_va_to_circuit(circuit,self.vafile,self.model_name,self.model_type,
            override_mparams=override_mparams,preexisting_check_id=id(self),override_osdi=self.osdi_file)
         
         return AlterableStructure({
-            (ParamPlace.INSTANCE,("I1",)):self.param_schema._instance_params,
+            (ParamPlace.INSTANCE,(name,)):self.param_schema._instance_params,
             (ParamPlace.MODEL,(self.model_name,)):self.param_schema._model_params
         })
 
     @classmethod
     def from_va_file(cls, vapath: Path, ps_yaml: YAMLLike|None = None,
-                     prefix: str = "", ps_cls: type[PS]=ParamSchema, ps_kwargs: dict = {}) -> Self:
-        vams=VaModelSource(vapath=vapath, ps_yaml=ps_yaml)
+                     prefix: str = "", ps_cls: type[PS]=ParamSchema, ps_kwargs: dict = {},
+                     module_name: str|None = None) -> Self:
+        vams=VaModelSource(vapath=vapath, ps_yaml=ps_yaml, module_name=module_name)
         ps=ps_cls(vams.model_type,vams.pdict, **ps_kwargs)
         return cls(model_name=vams.model_type,model_type=vams.model_type, vafile=vams.vapath,
                        term_order=vams.terminals, prefix=vams.prefix, param_schema=ps, osdifile=vams.osdi)
@@ -120,17 +122,19 @@ class XtorVaModel[PS: XtorParamSchema](VaModel):
     """VaModel, but type-annotated for XtorParamSchema"""
     @classmethod
     def from_va_file(cls, vapath: Path, ps_yaml: YAMLLike|None = None,
-                     prefix: str = "", ps_cls: type[PS]=XtorParamSchema, ps_kwargs: dict = {}) -> Self:
+                     prefix: str = "", ps_cls: type[PS]=XtorParamSchema, ps_kwargs: dict = {},
+                     module_name: str|None = None) -> Self:
         return super().from_va_file(vapath=vapath, ps_yaml=ps_yaml,
-                             prefix=prefix, ps_cls=ps_cls, ps_kwargs=ps_kwargs)
+                             prefix=prefix, ps_cls=ps_cls, ps_kwargs=ps_kwargs, module_name=module_name)
     
 
 class VaModelSource():
 
-    def __init__(self, vapath: Path, ps_yaml: YAMLLike|None = None, prefix: str = ""):
+    def __init__(self, vapath: Path, ps_yaml: YAMLLike|None = None, prefix: str = "",
+                 module_name: str|None = None):
         self.vapath: Path = Path(vapath)
         self.model_type, self.pdict, self.terminals, self.osdi \
-            = self.read_info_from_osdi_and_va(vapath=vapath)
+            = self.read_info_from_osdi_and_va(vapath=vapath, module_name=module_name)
         self.pdict['$mfactor']|= {'default': 1, 'dtype': int, 'place': ParamPlace.INSTANCE}
 
         from compyct.util.numbers import strnum2flt

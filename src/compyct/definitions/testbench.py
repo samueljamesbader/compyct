@@ -90,11 +90,21 @@ class Model[PS: ParamSchema]:
         self.param_schema: PS = param_schema
 
     def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str],
-                       iparams: ParamPatchLike, override_mparams: ParamPatchLike = {}) -> AlterableStructure:
+                       iparams: ParamPatchLike, override_mparams: ParamPatchLike = {},
+                       name: str|None = None) -> AlterableStructure:
         raise NotImplementedError("Model subclasses must implement add_to_circuit()")
 
     def get_dut(self, iparams:ParamPatchLike = {}) -> PDUT:
         return PDUT(iparams, ref=self)
+
+    def netlist_example(self) -> str:
+        from compyct.util.inspice_util import new_circuit
+        circ = new_circuit(f'{self.model_name}_example')
+        dut = self.get_dut()
+        netmap = {t: t for t in self.term_order}
+        dut.add_to_circuit(circ, netmap, self, {})
+        return str(circ)
+
 
     @staticmethod
     def from_populate_function(term_order: list[str]):
@@ -135,9 +145,10 @@ class Model[PS: ParamSchema]:
                     super().__init__(func.__name__, term_order, param_schema)
                     self.populate_func = func
                 def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str],
-                       iparams: ParamPatchLike, override_mparams: ParamPatchLike = {}) -> AlterableStructure:
+                       iparams: ParamPatchLike, override_mparams: ParamPatchLike = {}, name: str|None = None) -> AlterableStructure:
                     from compyct.util.inspice_util import new_subcircuit
                     from compyct.definitions.param_schema import ParamPlace
+                    name = name or "1"
                     if len(override_mparams) > 0:
                         raise NotImplementedError(f"{self.model_name} has no MODEL parameters, only INSTANCE parameters.")
 
@@ -147,7 +158,7 @@ class Model[PS: ParamSchema]:
 
                     # Instantiate the subcircuit in the outer circuit
                     from InSpice.Spice.BasicElement import SubCircuitElement
-                    inst = SubCircuitElement(circuit, "1", self.model_name,*[netmap[t] for t in self.term_order],**iparams)
+                    inst = SubCircuitElement(circuit, name, self.model_name,*[netmap[t] for t in self.term_order],**iparams)
 
                     return AlterableStructure({(ParamPlace.INSTANCE,inst.name): frozenset(self.param_schema.get_instance_params())})
 
