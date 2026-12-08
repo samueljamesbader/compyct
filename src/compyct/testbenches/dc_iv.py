@@ -46,13 +46,15 @@ class DCSweepTB(TestBench[DCSweepTBResult]):
         netmap={}
         for term, voltage_or_net in self._biases.items():
             if isinstance(voltage_or_net, (int, float)):
-                circuit.V('aux_'+term, 'auxnet_'+term, circuit.gnd, voltage_or_net) # type:ignore
+                circuit.V('aux_'+term, 'auxnet_'+term, circuit.gnd, voltage_or_net)
                 netmap[term] = 'auxnet_'+term
             elif voltage_or_net in (self.inner, self.outer):
-                circuit.V(voltage_or_net, voltage_or_net, circuit.gnd, 0) # type:ignore
+                circuit.V(voltage_or_net, voltage_or_net, circuit.gnd, 0)
                 netmap[term] = voltage_or_net
             elif voltage_or_net == 'gnd': 
                 netmap[term] = circuit.gnd
+            else:
+                raise ValueError(f"Unsupported voltage_or_net value: {voltage_or_net}")
 
         alts=self.embedding.add_to_circuit(circuit, netmap, dut, model, override_mparams=override_mparams)
 

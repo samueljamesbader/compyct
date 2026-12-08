@@ -1,7 +1,7 @@
 # This trivial module exists mainly to provide type hints
 # for InSpice objects that don't have clear typing.
 
-from typing import TYPE_CHECKING, Optional, cast
+from typing import TYPE_CHECKING, Literal, Optional, cast
 
 if TYPE_CHECKING:
     from InSpice.Spice.Simulation import Simulation as _InSpiceSimulation
@@ -9,9 +9,11 @@ if TYPE_CHECKING:
         def dc(self, run: Optional[bool]=False, analysis_name: Optional[str]=None, **kwargs): ...
     from InSpice.Spice.Vacask.Simulation import VacaskSimulation as _InSpiceVacaskSimulation
     class VacaskSimulation(Simulation): ...
-    from InSpice.Spice.Netlist import Circuit as _InSpiceCircuit
+    from InSpice.Spice.Netlist import Circuit as _InSpiceCircuit, Node
+    type NodeLike = Node|str|int
     class Circuit(_InSpiceCircuit):
-        def R(self, name:str, netp: str, netm: str, r:float): ...
+        def R(self, name:str, netp: NodeLike, netm: NodeLike, r:float|str): ...
+        def V(self, name:str, netp: NodeLike, netm: NodeLike, dc:float): ...
     from InSpice.Spice.Netlist import SubCircuit as _SubCircuit
     class SubCircuit(_SubCircuit, Circuit): ...
 
