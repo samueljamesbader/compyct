@@ -282,9 +282,32 @@ class SweepPlan:
     outer_vals: Sequence[float]
     """The outer-variable values, in iteration order."""
 
+    inner: str|None
+    """The name of the inner sweep variable."""
+    outer: str|None
+    """The name of the outer sweep variable."""
+
     def iter_sweeps(self) -> Iterator[tuple[float, Sweep1D]]:
         """Yield ``(outer_val, inner_sweep)`` pairs."""
         raise NotImplementedError("Subclasses must implement iter_sweeps()")
+
+    def iter_values(self) -> Iterator[tuple[float,float]]:
+        """Yield ``(outer_val, inner_val)`` pairs."""
+        raise NotImplementedError(f"Subclass {self.__class__} must implement iter_values()")
+
+class ZeroSweepPlan(SweepPlan):
+    """Sweep plan with trivial zero sweeps."""
+
+    outer_vals: Sequence[float] = []
+    outer: str|None = None
+    inner: str|None = None
+
+    def iter_sweeps(self) -> Iterator[tuple[float, Sweep1D]]:
+        return iter([(0,Sweep1D([0]))])
+
+    def iter_values(self) -> Iterator[tuple[float,float]]:
+        return iter([(0,0)])
+
 
 class RectangularSweepPlan(SweepPlan):
     """Sweep plan with the same uniform inner sweep at every outer value.
@@ -299,13 +322,21 @@ class RectangularSweepPlan(SweepPlan):
     >>> [(vo, vi.to_numpy().tolist()) for vo, vi in plan.iter_sweeps()]
     [(0.0, [0.0, 0.5, 1.0]), (1.0, [0.0, 0.5, 1.0]), (2.0, [0.0, 0.5, 1.0])]
     """
-    def __init__(self, inner_sweep:LinSweep1DLike, outer_vals:Sweep1DLike):
+    def __init__(self, inner_sweep:LinSweep1DLike, outer_vals:Sweep1DLike,
+                 names:tuple[str|None, str|None] = (None, None)):
+        self.inner, self.outer = names
         self.inner_sweep: LinSweep1D = LinSweep1D(inner_sweep)
         self.outer_vals: Sequence[float] = Sweep1D(outer_vals).to_numpy().tolist()
 
     def iter_sweeps(self) -> Iterator[tuple[float, Sweep1D]]:
         for outer_val in self.outer_vals:
             yield outer_val, self.inner_sweep
+
+    def iter_values(self) -> Iterator[tuple[float,float]]:
+        """Yield ``(outer_val, inner_val)`` pairs."""
+        for outer_val, inner_sweep in self.iter_sweeps():
+            for inner_val in inner_sweep.to_numpy():
+                yield outer_val, inner_val
 
 class RaggedSweepPlan(SweepPlan):
     """Sweep plan with a possibly different inner sweep at each outer value.
@@ -321,9 +352,16 @@ class RaggedSweepPlan(SweepPlan):
     >>> [(vo, vi.to_numpy().tolist()) for vo, vi in plan.iter_sweeps()]
     [(0, [0.0, 1.0]), (1, [0.0, 0.2, 0.5])]
     """
-    def __init__(self, sweeps:Mapping[float, Sweep1D]):
+    def __init__(self, sweeps:Mapping[float, Sweep1D], names:tuple[str|None, str|None] = (None, None)):
+        self.inner, self.outer = names
         self.outer_vals = list(sweeps.keys())
         self._sweeps = sweeps
 
     def iter_sweeps(self) -> Iterator[tuple[float, Sweep1D]]:
         yield from self._sweeps.items()
+
+    def iter_values(self) -> Iterator[tuple[float,float]]:
+        """Yield ``(outer_val, inner_val)`` pairs."""
+        for outer_val, inner_sweep in self.iter_sweeps():
+            for inner_val in inner_sweep.to_numpy():
+                yield outer_val, inner_val
