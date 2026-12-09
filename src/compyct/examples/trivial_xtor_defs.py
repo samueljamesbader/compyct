@@ -154,7 +154,7 @@ class TrivialXtor():
                 netvolts = {tb.sweep_plan.outer: outer_val, tb.sweep_plan.inner: inner_val, 'gnd': 0.0}
                 V = {term: float(netvolts.get(v, v)) for term, v in tb.biases.items()} # type: ignore
                 # High-frequency small-signal: traps frozen at the operating point
-                kw=dict(VD=V['d'],VG=V['g'],VS=V['s'],VB=V['b'],T=T)
+                kw:dict=dict(VD=V['d'],VG=V['g'],VS=V['s'],VB=V['b'],T=T)
                 cgg=self.Cgg(**kw)
                 gm=self.GM(**kw,traps_move=False)
                 gds=self.Gds(**kw,traps_move=False)

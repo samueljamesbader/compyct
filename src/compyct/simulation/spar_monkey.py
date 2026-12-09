@@ -36,7 +36,7 @@ from InSpice.Spice.Simulation import Simulation
 from InSpice.Spice.Spectre import format_spectre_value
 from InSpice.Spice.Vacask.RawFile import VacaskRawFile
 from InSpice.Spice.Vacask.Simulation import VacaskSimulation
-from InSpice.Unit import as_Hz
+from InSpice.Unit import as_Hz # type: ignore -- InSpice.Unit defines dynamically
 
 _module_logger = logging.getLogger(__name__)
 
@@ -247,7 +247,7 @@ def _impl_operating_point(self, nodeset=None, store=None):
 _original_vacask_to_analysis = VacaskRawFile.to_analysis
 
 
-def _vacask_to_analysis(self):
+def _vacask_to_analysis(self: VacaskRawFile):
     if self.plot_name == SPAR_PLOT_NAME:
         return _to_spar_analysis(self)
     return _original_vacask_to_analysis(self)
@@ -256,7 +256,7 @@ def _vacask_to_analysis(self):
 _original_vacask_to_spectre = VacaskSimulation.to_spectre
 
 
-def _vacask_to_spectre(self):
+def _vacask_to_spectre(self: VacaskSimulation):
     # By default VACASK reports a failed analysis on stdout and carries on, so the run still
     # "succeeds" and the failure only surfaces as a missing raw file.  'abort always' makes the
     # interpreter stop with an error status whose message holds the diagnostic.
@@ -277,5 +277,5 @@ def _install(name, impl):
 if not hasattr(Simulation, 'spar'):
     _install('spar', _impl_spar)
     _install('operating_point', _impl_operating_point)
-    VacaskRawFile.to_analysis = _vacask_to_analysis
-    VacaskSimulation.to_spectre = _vacask_to_spectre
+    VacaskRawFile.to_analysis = _vacask_to_analysis # type: ignore -- expanding allowed analyses
+    VacaskSimulation.to_spectre = _vacask_to_spectre # type: ignore -- expanding allowed analyses

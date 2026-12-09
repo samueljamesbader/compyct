@@ -112,12 +112,13 @@ def test_dc_sweep_result_roundtrip(tmp_path, txmod, dut):
 
 SPAR_PLAN = RectangularSweepPlan(slice(0, 1, .25), [.1, .5, 1], names=('gate', 'drain'))
 
-def test_spar_matches_analytic(txmod, dut, analytic):
-    """Small-signal S-parameters over a grid of (VG, VD) match the analytical high-frequency model."""
-    from compyct.testbenches.spar import SParResult, VDriveXtorSParTB
-    tb = VDriveXtorSParTB("SPar", freq_sweep=[1e8, 1e9, 1e10], sweep_plan=SPAR_PLAN)
-    sim = tb.run_isolated_sim(dut, txmod)
-    ana = analytic.eval_testbench(tb)
+def make_spar_tb():
+    from compyct.testbenches.spar import VDriveXtorSParTB
+    return VDriveXtorSParTB("SPar", freq_sweep=[1e8, 1e9, 1e10], sweep_plan=SPAR_PLAN)
+
+def assert_spar_match(sim, ana):
+    """Simulated and analytical S-parameters agree, to within simulator tolerances."""
+    from compyct.testbenches.spar import SParResult
     assert type(sim) is type(ana) is SParResult
     for field in ('testbench', 'name', 'inner', 'outer', 'temp_C', 'Z0'):
         assert getattr(sim, field) == getattr(ana, field), field
@@ -129,3 +130,24 @@ def test_spar_matches_analytic(txmod, dut, analytic):
         for key in s:
             np.testing.assert_allclose(s[key], a[key], rtol=RTOL, atol=1e-9,
                                        err_msg=f"(VD,VG)={bias}, {key}")
+
+def test_spar_matches_analytic(txmod, dut, analytic):
+    """Small-signal S-parameters over a grid of (VG, VD) match the analytical high-frequency model."""
+    tb = make_spar_tb()
+    assert_spar_match(tb.run_isolated_sim(dut, txmod), analytic.eval_testbench(tb))
+
+
+def test_spar_repeater_alter(txmod, dut, analytic):
+    """Altering an instance parameter through the repeater matches the analytical model."""
+    from compyct.examples.trivial_xtor_defs import TrivialXtor
+    tb = make_spar_tb()
+    repeater = tb.get_repeater(dut, txmod)
+    assert_spar_match(repeater.run_analyses(), analytic.eval_testbench(tb))
+
+    repeater.alter_addressed(l=50e-6)
+    altered = TrivialXtor(analytic.patch | {'l': 50e-6})
+    assert_spar_match(repeater.run_analyses(), altered.eval_testbench(tb))
+
+    # Re-running restores mode=0 on the bias tees before each operating point
+    repeater.alter_addressed(l=2e-6)
+    assert_spar_match(repeater.run_analyses(), analytic.eval_testbench(tb))

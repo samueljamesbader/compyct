@@ -114,6 +114,7 @@ class Model[PS: ParamSchema]:
 
         The decorated function should take the following positional argument:
             circuit: the circuit onto which to populate components
+            
         And then the model-specific parameters, type-annotated, as keyword arguments.
         All arguments must have default values and be type-annotated as float, int, or str.
         The arguments will become the instance parameters of the model.
