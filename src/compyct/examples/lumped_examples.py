@@ -13,7 +13,7 @@ def tpad_res_network(circuit: Circuit,
     circuit.R('b','b', 'n', 'Rb')
     circuit.R('c','c', 'n', 'Rc')
 
-@Model.from_populate_function(['a', 'b', 'c'])
+@Model.from_populate_function(['s1', 's2', 'g'])
 def tpad_resistor_attenuator(circuit: Circuit,
         A: float = 2, Z0: float = 50):
     """T-pad resistor attenuator model.
@@ -35,12 +35,12 @@ def tpad_resistor_attenuator(circuit: Circuit,
     # https://en.wikipedia.org/wiki/T_pad
     # using the defintion of gammaT and expanding tanh() in exponentials
     # though there's probably a simpler source in some intro RF textbook 
-    circuit.parameter('RT', 'Z0 * (A - 1) / (A + 1)')
-    circuit.parameter('RB', 'Z0 * 2 * A / ((A + 1) * (A - 1))')
+    circuit.parameter('R12', 'Z0 * (A - 1) / (A + 1)')
+    circuit.parameter('RG', 'Z0 * 2 * A / ((A + 1) * (A - 1))')
 
-    circuit.R('a','a', 'n', 'RT')
-    circuit.R('b','b', 'n', 'RB')
-    circuit.R('c','c', 'n', 'RT')
+    circuit.R('1','s1', 'n', 'R12')
+    circuit.R('2','s2', 'n', 'R12')
+    circuit.R('g', 'g', 'n', 'RG')
 
 
 if __name__ == "__main__":
