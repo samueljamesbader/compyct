@@ -48,7 +48,7 @@ def add_va_to_circuit(circuit: Circuit, vafile: PathLike,
             """Return the Spectre model declaration."""
             from InSpice.Spice.Spectre import spectre_identifier
 
-            if context is not None: context.register_osdi(osdi_file)
+            if context is not None: context.register_osdi(str(osdi_file))
             else: warnings.warn(f"Expected non-None context to register OSDI file {osdi_file}")
 
             # Form statement line (note: should not be needed for cadspect)
