@@ -1,3 +1,4 @@
+import re
 import warnings
 from os import PathLike
 from pathlib import Path
@@ -231,6 +232,7 @@ class VaModelSource():
         with open(vapath,'r') as f:
             in_module = False
             found_modules = []
+            pending_decl: str|None = None # plain parameter declaration continuing over lines
             for l in (l.strip() for l in f):
                 #l=l.replace('`P_CELSIUS0','273.15')
 
@@ -238,11 +240,20 @@ class VaModelSource():
                     found_modules.append((model_type:=l.split()[1].split("(")[0]))
                     if (module_name is None) or (module_name == model_type): in_module=True
                 if l.startswith('endmodule'):
+                    if in_module and module_name is not None: break
                     in_module=False
-                    if module_name is not None: break
 
                 if in_module:
-                    if l.startswith("`MP") or l.startswith("`IP") or l.startswith("`BP"):
+                    # Plain Verilog-A declaration, e.g. "(*...*) parameter integer mode = 0 from [0:1];"
+                    if pending_decl is not None or re.sub(r'\(\*.*?\*\)', '', l).lstrip().startswith('parameter'):
+                        pending_decl = ((pending_decl or '') + ' ' + l.split('//')[0]).strip()
+                        if pending_decl.endswith(';'):
+                            if (parsed := VaModelSource._parse_va_parameter_decl(pending_decl)) is None:
+                                warnings.warn(f"Can't read following line from {vapath}:\n{pending_decl}")
+                            else:
+                                pdict[parsed[0]] = parsed[1]
+                            pending_decl = None
+                    elif l.startswith("`MP") or l.startswith("`IP") or l.startswith("`BP"):
                         assert l[-1]==')'
 
                         # Split "`MACRO(args)" into the macro name and the argument list
@@ -289,6 +300,31 @@ class VaModelSource():
                     raise Exception(f"Did not find module '{module_name}' in {str(vapath)}")
 
         return (module_name or found_modules[0]), pdict
+
+    _VA_PARAMETER_DECL_RE = re.compile(
+        r'parameter\s+(?:(?:real|integer|string)\s+)?(?P<name>\w+)\s*=\s*(?P<default>.+?)'
+        r'(?:\s+from\s*[\[\(]\s*(?P<lower>[^:]+?)\s*:\s*(?P<upper>[^\]\)]+?)\s*[\]\)])?'
+        r'(?:\s+exclude\s+(?P<exc>[^;]+?))?\s*;')
+
+    @classmethod
+    def _parse_va_parameter_decl(cls, stmt: str) -> tuple[str, dict[str,str]]|None:
+        """Parse a plain (non-macro) Verilog-A parameter declaration statement.
+
+        Attributes are ignored. Bounds are kept as strings, like those read from CMC macros.
+        Returns None if the statement isn't a single-parameter declaration this can read.
+
+        >>> VaModelSource._parse_va_parameter_decl('parameter integer mode = 0 from [0:1];')
+        ('mode', {'default_expr': '0', 'lower': '0', 'upper': '1'})
+        >>> VaModelSource._parse_va_parameter_decl('(*desc="x"*) parameter real r = 1k from (0:inf) exclude 5;')
+        ('r', {'default_expr': '1k', 'lower': '0', 'upper': 'inf', 'exc': '5'})
+        >>> VaModelSource._parse_va_parameter_decl('parameter real a = 1, b = 2;') is None
+        True
+        """
+        stmt = re.sub(r'\(\*.*?\*\)', '', stmt).strip()
+        if not (m := cls._VA_PARAMETER_DECL_RE.fullmatch(stmt)) or ',' in m['default']:
+            return None
+        return m['name'], {'default_expr': m['default']}\
+            | {k: m[k] for k in ('lower', 'upper', 'exc') if m[k] is not None}
 
     #@staticmethod
     #def read_paramschema_yaml(yamlfile:str|PathLike|dict, pre_pdict: dict|None = None,

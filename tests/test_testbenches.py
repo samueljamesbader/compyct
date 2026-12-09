@@ -108,3 +108,24 @@ def test_dc_sweep_result_roundtrip(tmp_path, txmod, dut):
     for outer_val in sim.data:
         for key in sim.data[outer_val]:
             np.testing.assert_array_equal(out.data[outer_val][key], sim.data[outer_val][key])
+
+
+SPAR_PLAN = RectangularSweepPlan(slice(0, 1, .25), [.1, .5, 1], names=('gate', 'drain'))
+
+def test_spar_matches_analytic(txmod, dut, analytic):
+    """Small-signal S-parameters over a grid of (VG, VD) match the analytical high-frequency model."""
+    from compyct.testbenches.spar import SParResult, VDriveXtorSParTB
+    tb = VDriveXtorSParTB("SPar", freq_sweep=[1e8, 1e9, 1e10], sweep_plan=SPAR_PLAN)
+    sim = tb.run_isolated_sim(dut, txmod)
+    ana = analytic.eval_testbench(tb)
+    assert type(sim) is type(ana) is SParResult
+    for field in ('testbench', 'name', 'inner', 'outer', 'temp_C', 'Z0'):
+        assert getattr(sim, field) == getattr(ana, field), field
+    np.testing.assert_allclose(sim.freq, ana.freq)
+    assert sim.data.keys() == ana.data.keys()
+    for bias in sim.data:
+        s, a = sim.data[bias], ana.data[bias]
+        assert s.keys() == a.keys()
+        for key in s:
+            np.testing.assert_allclose(s[key], a[key], rtol=RTOL, atol=1e-9,
+                                       err_msg=f"(VD,VG)={bias}, {key}")

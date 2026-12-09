@@ -107,3 +107,52 @@ It only makes the hold nodes keep their value over time.
   admittance, so nothing determines the hold-node voltages.
 - A transient run that skips the initial operating point starts the hold
   nodes at 0, i.e. with no bias.
+
+## Current-driven voltage biaser: `idrive_vbiaser`
+
+Ports `(vp, vn, cp, cn)`, instance parameters `idrive`, `vmin`, `vmax`.
+`idrive_vbiaser` is a servo: it sets the voltage `V(vp,vn)` so that the
+current through the `cp`→`cn` branch is `idrive`. For example, to bias a
+transistor at a given drain current, put `cp`/`cn` in series with the drain and
+`vp`/`vn` across gate–source.
+
+```
+  vp o──────┐
+          ┌─┴─┐
+          │ + │  V = vmid + vhalf·tanh(V(vb)/vhalf)
+          │ - │      (vb solved so that V(cp,cn) = 0)
+          └─┬─┘
+  vn o──────┘
+
+  cp o──────( → idrive )──────o cn       (and V(cp,cn) = 0)
+```
+
+In circuit terms this is a nullor:
+
+- **`cp`–`cn`** has two constraints: it carries exactly `idrive`, and
+  `V(cp,cn) = 0`. Positive `idrive` flows into `cp` from the external circuit,
+  through the module, and out of `cn`.
+- **`vp`–`vn`** has none: it is a voltage source whose value is the one extra
+  unknown, and its current is whatever the circuit needs.
+
+**Bounds.** The source voltage is bounded smoothly to (`vmin`, `vmax`):
+`V(vp,vn) = vmid + vhalf·tanh(V(vb)/vhalf)`, where `vb` is an unbounded internal
+unknown. A Newton iteration can overshoot in `vb`, but the device only ever sees
+a voltage inside the range, so models with exponentials don't overflow. `vb`
+starts at 0, i.e. `V(vp,vn)` starts at the middle of the range. A hard clamp
+would instead give a zero derivative outside the range and a singular Jacobian.
+`vmin` and `vmax` default to 0, and the model stops with a fatal error unless
+`vmax > vmin`, so the bench must set them.
+
+Choose bounds that contain the answer with some margin: if `idrive` is
+unreachable within (`vmin`, `vmax`), there is no solution and the operating
+point fails (typically with a zero pivot at the `vb` node). Bounds that are much
+wider than needed give up the protection. Read the bias as `V(vp,vn)`, not `V(vb)`.
+
+**Formulation.** As in `bias_tee3`, only current contributions are used, so no
+nodes are collapsed. The internal node `vb`'s KCL row enforces
+`V(cp,cn) = 0`. The voltage of the internal node `ib` is the source current, and
+its KCL row sets `V(vp,vn)` to the bounded value.
+
+**Static analyses only.** In small-signal analyses the same equations would
+force the small-signal `cp`→`cn` current and voltage to 0, which is not meaningful.

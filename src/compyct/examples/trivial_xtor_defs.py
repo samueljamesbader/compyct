@@ -1,5 +1,6 @@
 from typing import TYPE_CHECKING
 
+from compyct.util.rf_util import y2s
 import numpy as np
 
 
@@ -58,6 +59,23 @@ class TrivialXtor():
         l=self.patch.f['l']
         v = self.v(VD-VS,T)
         return self.Cgg(VD,VG,VS,VB,T,trap_state=trap_state)/l * v
+    def Gds(self,VD:FltOrArr,VG:FltOrArr,VS:FltOrArr,VB:FltOrArr,T:float,
+           trap_state:TrapState=None,traps_move:bool=True) -> FltOrArr:
+        # High-frequency case: traps (and hence qg_oa) are frozen at the operating
+        # point, so only the velocity term depends on VDS.
+        #   v = vu * (1+x)^(-1/beta),  x = (vu/vs)^beta
+        #   dv/dvu = (1+x)^(-1/beta-1),  dvu/dVDS = u0/l
+        assert not traps_move
+        w=self.patch.f['w']
+        u0=self.patch.f['u0']
+        l=self.patch.f['l']
+        vs=self.patch.f['vs']
+        beta=2
+        VDS=VD-VS
+        vu= u0 * VDS / l
+        dv_dvds = (u0/l) * (1+(vu/vs)**beta)**(-1/beta-1)
+        qg_oa=self.qg_oa(VGS=VG-VS,VDS=VDS,T=T,trap_state=trap_state)
+        return w * qg_oa * dv_dvds
     #def G0(self,VD:FloatOrArray,VG:FloatOrArray,VS:FloatOrArray,VB:FloatOrArray,T:float,
     #       trap_state:TrapState=None,traps_move:bool=True) -> FloatOrArray:
     #    assert not traps_move
@@ -119,6 +137,34 @@ class TrivialXtor():
             return tb.resultant(data=data, testbench=tb.registry_key(), name=tb.name, # type: ignore
                                 sign=tb._sign, inner=tb.inner, outer=tb.outer,
                                 temp_C=float(tb.temp_C))
+        from compyct.testbenches.spar import VDriveXtorSParTB
+        if isinstance(tb, VDriveXtorSParTB):
+            # Y-parameters below assume port1=(g,s), port2=(d,s)
+            assert tuple(tb.ports)==VDriveXtorSParTB.DEFAULT_PORTS, \
+                f"Analytical S-pars only implemented for ports={VDriveXtorSParTB.DEFAULT_PORTS}"
+            for term, voltage_or_net in tb.biases.items():
+                if not (isinstance(voltage_or_net, (int, float))
+                        or voltage_or_net in (tb.sweep_plan.inner, tb.sweep_plan.outer, 'gnd')):
+                    raise ValueError(f"Unrecognized bias {voltage_or_net!r} for terminal {term!r}")
+            T = tb.temp_C + 273.15
+            freq=tb.freq_sweep.to_numpy()
+            w=2*np.pi*freq
+            sdata={}
+            for outer_val, inner_val in tb.sweep_plan.iter_values():
+                netvolts = {tb.sweep_plan.outer: outer_val, tb.sweep_plan.inner: inner_val, 'gnd': 0.0}
+                V = {term: float(netvolts.get(v, v)) for term, v in tb.biases.items()} # type: ignore
+                # High-frequency small-signal: traps frozen at the operating point
+                kw=dict(VD=V['d'],VG=V['g'],VS=V['s'],VB=V['b'],T=T)
+                cgg=self.Cgg(**kw)
+                gm=self.GM(**kw,traps_move=False)
+                gds=self.Gds(**kw,traps_move=False)
+                ones=np.ones_like(freq)
+                r=sdata[(float(outer_val), float(inner_val))]={}
+                r['S11'],r['S12'],r['S21'],r['S22'] = (np.asarray(s,dtype=complex) for s in
+                    y2s(y11=1j*w*cgg, y12=0*ones, y21=gm*ones, y22=gds*ones, z0=tb.Z0))
+            return tb.resultant(freq=freq, data=sdata, testbench=tb.registry_key(), name=tb.name, # type: ignore
+                                outer=tb.sweep_plan.outer, inner=tb.sweep_plan.inner,
+                                temp_C=float(tb.temp_C), Z0=float(tb.Z0))
         else:
             raise NotImplementedError(f"Evaluation for testbench type {type(tb).__name__} is not implemented")
 

@@ -362,5 +362,11 @@ class ConnectedTestBench[TB: TestBench]:
 
     def run_isolated_sim[R:Result](self: ConnectedTestBench[TestBench[R]], model: Model, override_mparams: ParamPatchLike = {}) -> R:
         simulation, alts = self.get_simulation(model, override_mparams=override_mparams)
-        return self.process_raw_simulation_result(
-            simulation.simulator.run_analyses(simulation))
+
+        # Current vacask-bin doesn't have the latest functionality needed
+        #return self.process_raw_simulation_result(
+        #    simulation.simulator.run_analyses(simulation))
+
+        # So we'll just re-use the repeater to run the analyses
+        repeater = self.get_repeater(model, override_mparams=override_mparams)
+        return repeater.run_analyses()

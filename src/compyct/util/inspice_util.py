@@ -7,6 +7,8 @@ if TYPE_CHECKING:
     from InSpice.Spice.Simulation import Simulation as _InSpiceSimulation
     class Simulation(_InSpiceSimulation):
         def dc(self, run: Optional[bool]=False, analysis_name: Optional[str]=None, **kwargs): ...
+        def spar(self, ports, frequencies=None, run: Optional[bool]=False,
+                 analysis_name: Optional[str]=None, **kwargs): ...  # see compyct.simulation.spar_monkey
     from InSpice.Spice.Vacask.Simulation import VacaskSimulation as _InSpiceVacaskSimulation
     class VacaskSimulation(Simulation): ...
     from InSpice.Spice.Netlist import Circuit as _InSpiceCircuit, Node
@@ -23,6 +25,7 @@ def simulation_from_circuit(circuit, sim_backend='vacask', temp_C: float|None = 
     ``temp_C`` sets the circuit temperature [°C]; if None, the simulator default is used.
     """
     from InSpice.Spice.Simulator import Simulator as _Simulator
+    import compyct.simulation.spar_monkey  # noqa: F401 -- adds Simulation.spar
     kwargs = {} if temp_C is None else {'temperature': temp_C}
     return cast('Simulation',_Simulator.factory(simulator='vacask').simulation(circuit, **kwargs))
 

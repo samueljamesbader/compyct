@@ -78,3 +78,100 @@ module bias_tee2(dc, rf, rfdc);
         end
     end
 endmodule
+
+// Ideal bias tee, manually switched (for simulators whose small-signal
+// analyses reuse the operating-point Jacobian, e.g. VACASK).
+//
+// mode = 0 (DC configuration, default):
+//   - DC feed  (dc <-> rfdc): exact short
+//   - DC block (rf <-> rfdc): exact open
+// mode = 1 (small-signal configuration):
+//   - DC feed  (dc <-> rfdc): exact open
+//   - DC block (rf <-> rfdc): exact short
+//
+// The testbench sets mode itself: solve and store the operating point with
+// mode=0, then alter to mode=1 and run the small-signal analysis linearized at
+// the stored solution without re-solving it (VACASK: nodeset="<stored>" opsolve=0).
+//
+// Each switch is written MNA-style, with an internal node whose voltage is the
+// switch current (in A, numerically), and only current contributions. A
+// V(br) <+ 0 formulation would collapse different nodes in each mode, so the
+// stored mode=0 solution would not fit the mode=1 circuit.
+//
+// NOT TRANSIENT-SAFE, like bias_tee1.
+module bias_tee3(dc, rf, rfdc);
+    inout dc, rf, rfdc;
+    electrical dc, rf, rfdc;
+    electrical dcfeed_i;   // V = current through the DC feed, dc -> rfdc [A, numerically]
+    electrical rffeed_i;   // V = current through the DC block, rf -> rfdc [A, numerically]
+
+    (*type="instance", desc="0: DC configuration, 1: small-signal configuration"*)
+    parameter integer mode = 0 from [0:1];
+
+    real m;
+
+    analog begin
+        m = mode;
+        // DC feed: KCL row of dcfeed_i enforces V(dc,rfdc)=0 (mode 0) or I=0 (mode 1)
+        I(dc, rfdc)  <+ V(dcfeed_i);
+        I(dcfeed_i)  <+ (1 - m)*V(dc, rfdc) + m*V(dcfeed_i);
+        // DC block: KCL row of rffeed_i enforces I=0 (mode 0) or V(rf,rfdc)=0 (mode 1)
+        I(rf, rfdc)  <+ V(rffeed_i);
+        I(rffeed_i)  <+ m*V(rf, rfdc) + (1 - m)*V(rffeed_i);
+    end
+endmodule
+
+// Current-driven voltage biaser (servo).
+//
+// Sets the voltage V(vp,vn) so that the current through the cp -> cn branch is
+// idrive. Put cp/cn in series with the path whose current is specified (e.g. a
+// drain), and vp/vn across the controlling port (e.g. gate-source).
+//
+//   - cp -> cn: carries exactly idrive (positive idrive flows into cp from the
+//     external circuit, through the module, and out of cn), with V(cp,cn) = 0.
+//   - vp -> vn: ideal voltage source whose value is solved for, bounded
+//     smoothly to (vmin, vmax):
+//         V(vp,vn) = vmid + vhalf*tanh(V(vb)/vhalf)
+//     where vb is an unbounded internal unknown starting at 0, i.e. at the
+//     middle of the range. The bounds keep every Newton iterate in a range the
+//     device can handle. vmin and vmax default to 0 and must be set (vmax > vmin).
+//
+// Written MNA-style, with only current contributions (no node collapse):
+//   - vb's KCL row enforces V(cp,cn) = 0
+//   - ib's voltage is the current through the vp -> vn source [A, numerically],
+//     and ib's KCL row enforces the bounded value of V(vp,vn).
+//
+// STATIC ANALYSES ONLY: in small-signal analyses the same equations force the
+// small-signal cp -> cn current and voltage to 0, which is not meaningful.
+// If idrive is unreachable within (vmin, vmax), there is no solution: the
+// operating point fails to converge (typically a zero pivot at the vb node).
+// Read V(vp,vn) for the bias, not V(vb).
+module idrive_vbiaser(vp, vn, cp, cn);
+    inout vp, vn, cp, cn;
+    electrical vp, vn, cp, cn;
+    electrical vb;   // unbounded servo unknown [V]
+    electrical ib;   // V = current through the bias source, vp -> vn [A, numerically]
+
+    (*type="instance", desc="Current forced through cp -> cn"*)
+    parameter real idrive = 0;
+    (*type="instance", desc="Lower bound on V(vp,vn); must be set, < vmax"*)
+    parameter real vmin = 0;
+    (*type="instance", desc="Upper bound on V(vp,vn); must be set, > vmin"*)
+    parameter real vmax = 0;
+
+    real vmid, vhalf;
+
+    analog begin
+        if (vmax <= vmin)
+            $fatal(1, "idrive_vbiaser: need vmax > vmin (got vmin=%g, vmax=%g)", vmin, vmax);
+        vmid  = (vmax + vmin)/2;
+        vhalf = (vmax - vmin)/2;
+
+        // Sense branch: carries idrive; vb's KCL row enforces V(cp,cn) = 0
+        I(cp, cn) <+ idrive;
+        I(vb)     <+ V(cp, cn);
+        // Bias source: current V(ib); ib's KCL row sets V(vp,vn) to the bounded value
+        I(vp, vn) <+ V(ib);
+        I(ib)     <+ V(vp, vn) - (vmid + vhalf*tanh(V(vb)/vhalf));
+    end
+endmodule
