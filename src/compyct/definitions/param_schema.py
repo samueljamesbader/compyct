@@ -724,5 +724,5 @@ class ParamPatch[PS:ParamSchema](frozendict[str, float|int|str]):
         inst_params=ParamPatch(self.param_schema,**{k:v for k,v in self.items() if k in inst_keys})
         return modl_params,inst_params
 
-type ParamPatchLike[PS: ParamSchema] = ParamPatch[PS] | dict[str,float|int|str]
+type ParamPatchLike[PS: ParamSchema] = ParamPatch[PS] | Mapping[str,float|int|str]
 """A :class:`ParamPatch` or an equivalent plain mapping."""

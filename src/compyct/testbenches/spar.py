@@ -3,11 +3,11 @@ from compyct.definitions.sweep import Sweep1D, ZeroSweepPlan
 from compyct.definitions.testbench import Result
 from typing import TYPE_CHECKING, ClassVar, Mapping
 from compyct.util.numbers import DEFAULT_TEMP_C
-from compyct.definitions.testbench import TestBench
+from compyct.definitions.testbench import NilEmbedding, TestBench
 from compyct.util.serialize import NDArrayComplex, NDArrayFloat  # noqa: TC001 -- needed at runtime, see compyct.util.serialize
 if TYPE_CHECKING:
     from compyct.definitions.sweep import Sweep1DLike, SweepPlan
-    from compyct.definitions.testbench import DUT, Model, XtorDUT
+    from compyct.definitions.testbench import DUT, Embedding, Model, XtorDUT
     from compyct.definitions.testbench import AlterableStructure, RawResult
     from compyct.definitions.param_schema import ParamPatchLike
     from compyct.util.inspice_util import Circuit, Simulation
@@ -23,6 +23,18 @@ class SParResult(Result, kw_only=True):
     inner: str|None
     temp_C: float
     Z0: float
+    def to_networks(self):
+        import numpy as np
+        from skrf import Frequency, Network
+        networks = {}
+        frequency = Frequency.from_f(self.freq, unit='Hz')
+        for (outer_val, inner_val), s_dict in self.data.items():
+            # skrf wants s indexed [freq, port_i, port_j]
+            s_matrix = np.moveaxis(np.array([[s_dict['S11'], s_dict['S12']],
+                                             [s_dict['S21'], s_dict['S22']]]), -1, 0)
+            net = Network(frequency=frequency, s=s_matrix, z0=self.Z0)
+            networks[(outer_val, inner_val)] = net
+        return networks
 
 class IDriveConstraint:
     def __init__(self, vmin:float, vmax:float, **kwargs):
@@ -49,8 +61,9 @@ class SParTB(TestBench[SParResult]):
                     ports: tuple[tuple[str,str], tuple[str,str]],
                     biases: Mapping[str, str|float|IDriveConstraint],
                     bias_sweep_plan: SweepPlan = ZeroSweepPlan(), gnd_at:str|None = 'port1m',
-                    temp_C: float = DEFAULT_TEMP_C, Z0: float = 50.0):
-        super().__init__(name)
+                    temp_C: float = DEFAULT_TEMP_C, Z0: float = 50.0,
+                    embedding: Embedding = NilEmbedding()):
+        super().__init__(name, embedding=embedding)
         self.freq_sweep = Sweep1D(freq_sweep)
         self.sweep_plan = bias_sweep_plan
         self.temp_C = temp_C

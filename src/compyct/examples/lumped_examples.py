@@ -6,12 +6,12 @@ if TYPE_CHECKING:
     from compyct.util.inspice_util import Circuit
 
 
-@Model.from_populate_function(['a', 'b', 'c'])
+@Model.from_populate_function(['t1', 't2', 'tb'])
 def tpad_res_network(circuit: Circuit,
-        Ra: float = 1, Rb: float = 1, Rc: float = 1):
-    circuit.R('a','a', 'n', 'Ra')
-    circuit.R('b','b', 'n', 'Rb')
-    circuit.R('c','c', 'n', 'Rc')
+        t1: float = 1, t2: float = 1, tb: float = 1):
+    circuit.R('t1','t1', 'n', 't1')
+    circuit.R('t2','t2', 'n', 't2')
+    circuit.R('tb','tb', 'n', 'tb')
 
 @Model.from_populate_function(['s1', 's2', 'g'])
 def tpad_resistor_attenuator(circuit: Circuit,

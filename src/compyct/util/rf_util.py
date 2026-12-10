@@ -30,3 +30,4 @@ def z2s(z11,z12,z21,z22, z0=50.0):
     s21=2*z0*z21/delta
     s22=((z11+z0)*(z22-z0)-z12*z21)/delta
     return s11, s12, s21, s22
+

@@ -18,6 +18,7 @@ dependencies = [
     "platformdirs>=4.14.3",
     "pint>=0.26.2",
     "msgspec>=0.23.0",
+    "scikit-rf>=2.3.0",
 ]
 
 [project.scripts]
@@ -65,7 +66,7 @@ doctest_optionflags = ["ELLIPSIS", "NORMALIZE_WHITESPACE"]
 [tool.pyright]
 pythonVersion = "3.14"
 typeCheckingMode = "basic"
-include = ["src"]
+include = ["src","tests"]
 extraPaths = ["packages/VACASK/python/src"]
 
 [dependency-groups]

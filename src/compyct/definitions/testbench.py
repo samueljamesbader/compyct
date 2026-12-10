@@ -1,6 +1,6 @@
 from os import PathLike
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, ClassVar, Collection, Final, Generic, Optional, Self, TypeVar, Sequence
+from typing import TYPE_CHECKING, Any, Callable, ClassVar, Collection, Final, Generic, Optional, Self, TypeVar, Sequence, cast
 
 import msgspec
 
@@ -161,7 +161,7 @@ class Model[PS: ParamSchema]:
                     from InSpice.Spice.BasicElement import SubCircuitElement
                     inst = SubCircuitElement(circuit, name, self.model_name,*[netmap[t] for t in self.term_order],**iparams)
 
-                    return AlterableStructure({(ParamPlace.INSTANCE,inst.name): frozenset(self.param_schema.get_instance_params())})
+                    return AlterableStructure({(ParamPlace.INSTANCE,(inst.name,)): frozenset(self.param_schema.get_instance_params())})
 
             return ModelFromFunc()
         return build_model
@@ -186,7 +186,7 @@ class PDUT[PS: ParamSchema](DUT):
             if isinstance(ref,Model):
                 ref=ref.param_schema
             if isinstance(ref,ParamSchema):
-                iparams=ref.make_partial_patch(**iparams)
+                iparams=cast('PS',ref).make_partial_patch(**iparams)
             else: raise Exception("iparams is not a ParamPatch, "\
                   "and no ParamSchema or Model reference provided to interpret.")
         self.iparams = iparams

@@ -14,7 +14,6 @@ class ShuntInSeriesEmbedding(Embedding):
 
     def populate_subcircuit_additions(self, subcircuit: SubCircuit, netmap: dict[str,str])\
             -> tuple[AlterableStructure, dict[str,str]]:
-        print("Initial netmap:", netmap)
         # Populate the series elements, obtaining the intermediate netmap for the shunt elements
         alts_ser, in_netmap = SeriesEmbedding(self.series).populate_subcircuit_additions(subcircuit, netmap)
 
