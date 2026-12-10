@@ -58,7 +58,7 @@ class TrivialXtor():
         assert not traps_move
         l=self.patch.f['l']
         v = self.v(VD-VS,T)
-        return self.Cgg(VD,VG,VS,VB,T,trap_state=trap_state)/l * v
+        return self.Cgs(VD,VG,VS,VB,T,trap_state=trap_state)/l * v
     def Gds(self,VD:FltOrArr,VG:FltOrArr,VS:FltOrArr,VB:FltOrArr,T:float,
            trap_state:TrapState=None,traps_move:bool=True) -> FltOrArr:
         # High-frequency case: traps (and hence qg_oa) are frozen at the operating
@@ -88,6 +88,18 @@ class TrivialXtor():
 
     def Cgg(self,VD:FltOrArr,VG:FltOrArr,VS:FltOrArr,VB:FltOrArr,T:float,
             trap_state:TrapState=None,traps_move:bool=False) -> FltOrArr:
+        """Total gate capacitance dQg/dVg = Cgs + Cgd."""
+        return (self.Cgs(VD,VG,VS,VB,T,trap_state=trap_state,traps_move=traps_move)
+                + self.Cgd(VD,VG,VS,VB,T,trap_state=trap_state,traps_move=traps_move))
+
+    def Cgd(self,VD:FltOrArr,VG:FltOrArr,VS:FltOrArr,VB:FltOrArr,T:float,
+            trap_state:TrapState=None,traps_move:bool=False) -> FltOrArr:
+        """Gate-drain capacitance (constant cgd0)."""
+        return self.patch.f['cgd0'] + 0*np.asarray(VG-VD)
+
+    def Cgs(self,VD:FltOrArr,VG:FltOrArr,VS:FltOrArr,VB:FltOrArr,T:float,
+            trap_state:TrapState=None,traps_move:bool=False) -> FltOrArr:
+        """Intrinsic (channel) gate capacitance, all of which is in the g-s branch."""
         from scipy.constants import elementary_charge as q, Boltzmann as kb
         VGS=VG-VS
         w=self.patch.f['w']
@@ -158,10 +170,10 @@ class TrivialXtor():
                 cgg=self.Cgg(**kw)
                 gm=self.GM(**kw,traps_move=False)
                 gds=self.Gds(**kw,traps_move=False)
-                ones=np.ones_like(freq)
+                cgd=self.Cgd(**kw)
                 r=sdata[(float(outer_val), float(inner_val))]={}
                 r['S11'],r['S12'],r['S21'],r['S22'] = (np.asarray(s,dtype=complex) for s in
-                    y2s(y11=1j*w*cgg, y12=0*ones, y21=gm*ones, y22=gds*ones, z0=tb.Z0))
+                    y2s(y11=1j*w*cgg, y12=-1j*w*cgd, y21=gm-1j*w*cgd, y22=gds+1j*w*cgd, z0=tb.Z0))
             return tb.resultant(freq=freq, data=sdata, testbench=tb.registry_key(), name=tb.name, # type: ignore
                                 outer=tb.sweep_plan.outer, inner=tb.sweep_plan.inner,
                                 temp_C=float(tb.temp_C), Z0=float(tb.Z0))

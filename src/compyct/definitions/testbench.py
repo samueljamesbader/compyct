@@ -67,7 +67,7 @@ class Embedding:
         return alts_subckt + alts_dut.nested(inst.name)
     
     def populate_subcircuit_additions(self, subcircuit: SubCircuit, netmap: dict[str,str]) -> tuple[AlterableStructure, dict[str,str]]:
-        raise NotImplementedError("Embedding subclasses must implement populate_subcircuit()")
+        raise NotImplementedError("Embedding subclasses must implement populate_subcircuit_additions()")
 
     def _to_outer_name(self, net: str) -> str:
         return f"{net}_outer"
@@ -76,8 +76,8 @@ class NilEmbedding(Embedding):
     def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], dut: DUT, model: Model,
                        override_mparams: ParamPatchLike = {}) -> AlterableStructure:
         return dut.add_to_circuit(circuit, netmap, model, override_mparams=override_mparams)
-    #def populate_subcircuit_additions(self, subcircuit: SubCircuit, netmap: dict[str,str], dut: DUT, model: Model) -> tuple[AlterableStructure, dict[str,str]]:
-    #    return AlterableStructure({}), netmap
+    def populate_subcircuit_additions(self, subcircuit: SubCircuit, netmap: dict[str,str]) -> tuple[AlterableStructure, dict[str,str]]:
+        return AlterableStructure({}), netmap
 
 class InstanceParams: pass 
 class XtorInstanceParams:
@@ -114,7 +114,7 @@ class Model[PS: ParamSchema]:
 
         The decorated function should take the following positional argument:
             circuit: the circuit onto which to populate components
-            
+
         And then the model-specific parameters, type-annotated, as keyword arguments.
         All arguments must have default values and be type-annotated as float, int, or str.
         The arguments will become the instance parameters of the model.

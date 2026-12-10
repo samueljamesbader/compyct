@@ -151,3 +151,40 @@ def test_spar_repeater_alter(txmod, dut, analytic):
     # Re-running restores mode=0 on the bias tees before each operating point
     repeater.alter_addressed(l=2e-6)
     assert_spar_match(repeater.run_analyses(), analytic.eval_testbench(tb))
+
+
+def test_spar_cgd_internal_vs_external(txmod, dut, analytic):
+    """A g-d capacitance gives the same S-parameters whether it is the model's own cgd0,
+    or an external capacitor added by a ShuntEmbedding in a subcircuit wrapper."""
+    from compyct.definitions.param_schema import ParamDef, ParamPlace
+    from compyct.examples.trivial_xtor_defs import TrivialXtor
+    from compyct.model.embeddings import ShuntEmbedding
+    from compyct.model.subcircuit_model import SimplifierSubCircuitModel
+    tb = make_spar_tb()
+    def ana(cgd0): return TrivialXtor(analytic.patch | {'cgd0': cgd0}).eval_testbench(tb)
+
+    # Bare trivial_xtor, without and with cgd0
+    sim_0 = tb.run_isolated_sim(dut, txmod, override_mparams={'cgd0': 0.0})
+    assert_spar_match(sim_0, ana(0.0))
+    sim_1f = tb.run_isolated_sim(dut, txmod, override_mparams={'cgd0': 1e-15})
+    assert_spar_match(sim_1f, ana(1e-15))
+    for bias in sim_0.data:
+        for key in ('S11', 'S12', 'S21', 'S22'):
+            assert np.max(np.abs(sim_1f.data[bias][key] - sim_0.data[bias][key])) > 1e-4, \
+                f"cgd0 had no effect on {key} at (VD,VG)={bias}"
+
+    # trivial_xtor with cgd0=0, wrapped with an external 1fF g-d capacitor
+    wrapped = SimplifierSubCircuitModel(core_model=txmod,
+        new_params={'cgdext': ParamDef(default=1e-15, place=ParamPlace.MODEL, dtype=float,
+                                       units='F', description="External g-d capacitance")},
+        transformations={}, embedding=ShuntEmbedding({('g', 'd'): ('Cgdext', 'cgdext')}),
+        ps_kwargs={'norm_width_expr': 'w'})
+    wdut = XtorDUT(dict(dut.iparams), ref=wrapped)
+    repeater = tb.get_repeater(wdut, wrapped, override_mparams={'cgd0': 0.0})
+    assert_spar_match(repeater.run_analyses(), ana(1e-15))
+
+    # Alter the internal and external capacitances separately: the total is what matters
+    repeater.alter_addressed(cgd0=2e-15)
+    assert_spar_match(repeater.run_analyses(), ana(3e-15))
+    repeater.alter_addressed(cgdext=.5e-15)
+    assert_spar_match(repeater.run_analyses(), ana(2.5e-15))

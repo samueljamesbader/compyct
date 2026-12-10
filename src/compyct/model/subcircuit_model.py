@@ -56,10 +56,12 @@ class SimplifierSubCircuitModel(SubcircuitModel):
         
         self._new_params = list(new_params.keys())
         self.transformations = transformations
+        self.embedding = embedding
 
     def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str],
             iparams: ParamPatchLike, override_mparams: ParamPatchLike = {}, name: str|None = None) -> AlterableStructure:
         from compyct.util.inspice_util import new_subcircuit
+        from compyct.definitions.param_schema import ParamPlace
         from InSpice.Spice.BasicElement import SubCircuitElement
         name = name or "1"
 
@@ -73,7 +75,8 @@ class SimplifierSubCircuitModel(SubcircuitModel):
                         self._new_params+list(self._dependencies)),
                         **self.transformations,**override_mparams)
         subckt = new_subcircuit(self.subckt_name, *terminals,**params_on_subckt)
-        inner_alts = self.core_model.add_to_circuit(subckt, {t:t for t in terminals},
+        emb_alts, core_netmap = self.embedding.populate_subcircuit_additions(subckt,{t:t for t in terminals})
+        inner_alts = self.core_model.add_to_circuit(subckt, core_netmap,
                         iparams={k:k for k in self.core_model.param_schema.get_instance_params()
                                  if k in params_on_subckt},
                         override_mparams={k:k for k in self.core_model.param_schema.get_model_params()
@@ -85,7 +88,7 @@ class SimplifierSubCircuitModel(SubcircuitModel):
                                  *[netmap[t] for t in terminals],**iparams)
         
         # TODO: figure out mfactor for both spectre vs vacask
-        a= inner_alts.without(params_on_subckt).nested(inst.name)+\
+        a= (inner_alts+emb_alts).without(params_on_subckt).nested(inst.name)+\
                AlterableStructure({(ParamPlace.INSTANCE, (inst.name,)): frozenset(params_on_subckt)})
         return a
 

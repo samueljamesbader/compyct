@@ -25,6 +25,7 @@ module trivial_xtor(d,g,s,b);
     `MPRoz( ttrap,  1e-3,         "S",                     "Trap timescale" )
     `MPRcz( gtrap,   0.02,         "",                     "Trap-induced VT shift factor" )
     `MPRco( fnscale, 1.0,    "A^2/Hz",       0,    inf,    "Flicker noise PSD @ 1Hz" )
+    `MPRcz( cgd0,      0,         "F",                     "Constant gate-drain capacitance" )
 
     real vth, qg_oA, qg, qd, qs, beta, vu, v, rsb, rtrap, ctrap, vtshift;
 analog begin
@@ -43,7 +44,7 @@ analog begin
     vth =`P_K * $temperature / `P_Q;
     qg_oA = n*cg*vth*ln(1+exp((V(g,s)-vt0-vtshift)/(n*vth)));
     qg = w * l * qg_oA;
-    qd = 0;
+    qd = cgd0 * V(g,d);
     qs = qg;
 
     // Compute velocity
