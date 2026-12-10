@@ -172,11 +172,6 @@ class SParTB(TestBench[SParResult]):
             if tees: simulation.alter_instance(*tees, mode=1)
             simulation.spar(spar_ports, frequencies=freqs, run=False, analysis_name=f'sp{indbias}',
                             nodeset='dcop', opsolve=0)
-        #for isweep,(outer_val, sweep) in enumerate(self._sweep_plan.iter_sweeps()):
-        #    if not isinstance(sweep,LinSweep1D):
-        #        raise NotImplementedError(f"{self.name} currently only implemented for linear sweeps")
-        #    simulation.alter_instance(f"v{self.outer}",dc=outer_val)
-        #    simulation.dc(**{f'v{self.inner}':sweep.to_slice()}, run=False, analysis_name=f'dcswp{isweep}')
         return simulation, alts
 
     resultant: ClassVar[type[SParResult]] = SParResult
