@@ -1,7 +1,7 @@
 
 from compyct.definitions.sweep import Sweep1D, ZeroSweepPlan
 from compyct.definitions.testbench import Result
-from typing import TYPE_CHECKING, ClassVar, Mapping
+from typing import TYPE_CHECKING, ClassVar, Mapping, cast
 from compyct.util.numbers import DEFAULT_TEMP_C
 from compyct.definitions.testbench import NilEmbedding, TestBench
 from compyct.util.serialize import NDArrayComplex, NDArrayFloat  # noqa: TC001 -- needed at runtime, see compyct.util.serialize
@@ -37,13 +37,14 @@ class SParResult(Result, kw_only=True):
         return networks
 
 class IDriveConstraint:
-    def __init__(self, vmin:float, vmax:float, **kwargs):
+    def __init__(self, vmin:float, vmax:float, **kwargs: float|str):
         """Initialize an IDriveConstraint.
 
         For example,
         >> `IDriveConstraint(0.0, 1.0, d=0.5)`
         means that the bias voltage should be between 0.0 V and 1.0 V,
-        as needed to force a current of 0.5 A at terminal d.
+        as needed to force a current of 0.5 A into terminal d.
+        The current may instead be a sweep name, e.g. `d='drain_current'`.
         """
         self.vmin = vmin
         self.vmax = vmax
@@ -51,9 +52,6 @@ class IDriveConstraint:
         for terminal, value in kwargs.items():
             self.terminal = terminal
             self.value = value
-    def push_out(self, netmap: Mapping[str, str]):
-        return type(self)(self.vmin, self.vmax,
-              **{netmap.get(self.terminal,self.terminal): self.value})
 
 
 class SParTB(TestBench[SParResult]):
@@ -62,7 +60,13 @@ class SParTB(TestBench[SParResult]):
                     biases: Mapping[str, str|float|IDriveConstraint],
                     bias_sweep_plan: SweepPlan = ZeroSweepPlan(), gnd_at:str|None = 'port1m',
                     temp_C: float = DEFAULT_TEMP_C, Z0: float = 50.0,
-                    embedding: Embedding = NilEmbedding()):
+                    embedding: Embedding = NilEmbedding(), normalized_current: bool = False):
+        """
+        Args:
+            normalized_current: If True, IDriveConstraint currents (fixed or swept) are per
+                normalized width of the DUT [A/m].  The DUT's width parameters then can't be
+                altered through a Repeater, since the drive current would not follow.
+        """
         super().__init__(name, embedding=embedding)
         self.freq_sweep = Sweep1D(freq_sweep)
         self.sweep_plan = bias_sweep_plan
@@ -71,6 +75,7 @@ class SParTB(TestBench[SParResult]):
         self.biases = biases
         self.Z0 = Z0
         self.gnd_at = gnd_at
+        self.normalized_current = normalized_current
 
     @staticmethod
     def _wrap_in_bias_tees(circuit: Circuit, dc_netmap: dict[str,str], rf_netmap: dict[str,str]):
@@ -103,21 +108,23 @@ class SParTB(TestBench[SParResult]):
             dc_for_each[term] = dc_term
         return updated_netmap, tees, dc_for_each
 
-    @staticmethod  
-    def _apply_bias_constraints(circuit: Circuit,
-                                bias_constraints: Mapping[str, IDriveConstraint],
-                                netmap: Mapping[str, str]):
-        for vnet, constraint in bias_constraints.items():
-            from compyct.testbenches.bench_components import get_idrive_vbiaser_model
-            get_idrive_vbiaser_model().add_to_circuit(
-                circuit=circuit, name=f'idrive_vbiaser_{vnet}',
-                iparams={'idrive': constraint.value, 'vmin': constraint.vmin, 'vmax': constraint.vmax},
-                netmap={'vp': vnet, 'vn': netmap[vnet],
-                        'cn': constraint.terminal, 'cp': netmap[constraint.terminal]}
-            )
-        return {constraint.terminal: f'aux_{constraint.terminal}'
-                for constraint in bias_constraints.values()}
+    def _current_scale(self, dut: DUT) -> float:
+        """Factor from IDriveConstraint values to the drive current [A]."""
+        if not self.normalized_current: return 1.0
+        if (w := getattr(dut, 'norm_width', lambda: None)()) is None:
+            raise ValueError("normalized_current=True requires a DUT with a normalized width")
+        return w
 
+    def _check_idrive_constraints(self, biases: Mapping[str, str|float|IDriveConstraint]):
+        """Each IDriveConstraint must set the current of a distinct terminal with a voltage bias."""
+        sensed = [c.terminal for c in biases.values() if isinstance(c, IDriveConstraint)]
+        if len(set(sensed)) != len(sensed):
+            raise ValueError(f"Multiple IDriveConstraints on the same terminal: {sensed}")
+        for t in sensed:
+            if isinstance(biases.get(t), IDriveConstraint) or biases.get(t, 'gnd') == 'gnd':
+                raise ValueError(f"IDriveConstraint sets the current of terminal {t!r}, "
+                                 f"which must have a (non-gnd) voltage bias, not {biases.get(t, 'gnd')!r}")
+        return set(sensed)
 
     def get_simulation(self, dut: DUT, model: Model,
                        override_mparams: ParamPatchLike = {}) -> tuple[Simulation, AlterableStructure]:
@@ -137,19 +144,46 @@ class SParTB(TestBench[SParResult]):
                      for biasterm, v_or_net in biases.items()}
         netmap, tees, dc_for_each = self._wrap_in_bias_tees(circuit,
                dc_netmap=rf_netmap|dc_netmap, rf_netmap=dc_netmap|rf_netmap)
-        self._apply_bias_constraints(circuit,netmap=dc_netmap,
-            bias_constraints={k: v.push_out(dc_for_each) for k, v in biases.items()
-                                                 if isinstance(v, IDriveConstraint)})
 
+        # A terminal whose current is set by an IDriveConstraint gets its DC voltage source on an
+        # extra node, feeding the terminal through the sense branch of an idrive_vbiaser
+        sensed = self._check_idrive_constraints(biases)
+        src_node = {t: (f'{dc_for_each[t]}_isense' if t in sensed else dc_for_each[t]) for t in biases}
+
+        # How to set each named sweep: (instance, parameter, scale)
+        sweep_targets: dict[str, tuple[str, str, float]] = {}
         for biasterm, v_or_net in biases.items():
-            if isinstance(v_or_net, IDriveConstraint): continue
-            if v_or_net != 'gnd':
-                if isinstance(v_or_net, str): 
-                    circuit.V(v_or_net, dc_for_each[biasterm], circuit.gnd,0)
-                else:
-                    circuit.V('aux_'+biasterm, dc_for_each[biasterm], circuit.gnd, v_or_net)
+            if isinstance(v_or_net, IDriveConstraint) or v_or_net == 'gnd': continue
+            if isinstance(v_or_net, str):
+                circuit.V(v_or_net, src_node[biasterm], circuit.gnd, 0)
+                sweep_targets[v_or_net] = (f'v{v_or_net}', 'dc', 1.0)
+            else:
+                circuit.V('aux_'+biasterm, src_node[biasterm], circuit.gnd, v_or_net)
+
+        # The idrive_vbiaser sets the voltage of the constrained terminal's DC node
+        iscale = self._current_scale(dut)
+        servos: list[str] = []
+        for biasterm, c in biases.items():
+            if not isinstance(c, IDriveConstraint): continue
+            from compyct.testbenches.bench_components import get_idrive_vbiaser_model
+            get_idrive_vbiaser_model().add_to_circuit(circuit=circuit, name=(vbname:=f'idrive_{biasterm}'),
+                iparams={'idrive': (0.0 if isinstance(c.value, str) else c.value*iscale),
+                         'vmin': c.vmin, 'vmax': c.vmax},
+                netmap={'vp': dc_for_each[biasterm], 'vn': str(circuit.gnd),
+                        'cp': src_node[c.terminal], 'cn': dc_for_each[c.terminal]})
+            if isinstance(c.value, str):
+                sweep_targets[c.value] = (vbname, 'idrive', iscale)
+            servos.append(vbname)
+        for swname in (self.sweep_plan.outer, self.sweep_plan.inner):
+            if swname is not None and swname not in sweep_targets:
+                raise ValueError(f"Sweep {swname!r} is not a bias of {self.name}: {list(sweep_targets)}")
 
         alts = self.embedding.add_to_circuit(circuit,netmap,dut,model,override_mparams=override_mparams)
+        if self.normalized_current and sensed:
+            schema = cast('XtorDUT', dut).iparams.param_schema
+            alts = alts.with_locked(schema.norm_width_params,
+                f"{self.name} drives a normalized current, so the DUT width parameters "
+                f"{schema.norm_width_params} can't be altered without rebuilding the simulation")
 
         if self.gnd_at is not None:
             circuit.node('0').merge(circuit.node(netmap.get(self.gnd_at,self.gnd_at)))
@@ -157,19 +191,28 @@ class SParTB(TestBench[SParResult]):
 
         spar_ports = [(f'Vport{portno}', f'Rport{portno}') for portno in range(1, len(ports)+1)]
         freqs = self.freq_sweep.to_numpy()
-        # Per bias point: solve the operating point with the tees in DC mode (warm-started from the
-        # previous bias point), then switch the tees to small-signal mode and linearize at that
-        # stored solution without re-solving it.  The mode=0 alter is repeated every time, so the
-        # control block can be re-run (e.g. by a Repeater) after it ended in mode=1.
+        # Per bias point: solve the operating point with the bias tees and idrive_vbiasers in DC
+        # mode (warm-started from the previous bias point), then switch them to small-signal mode
+        # and linearize at that stored solution without re-solving it.  The mode=0 alter is
+        # repeated every time, so the control block can be re-run (e.g. by a Repeater) after it
+        # ended in mode=1.
+        # And for the operating point at first bias, start the idrive_vbiasers' servos in held mode
+        # (same as small-signal mode), do a solve there before switching the servos on.  Otherwise
+        # the device generally has no transconductance initially, which makes the servo singular.
+        switched = tees + servos
         for indbias, (outer_val, inner_val) in enumerate(self.sweep_plan.iter_values()):
-            if tees: simulation.alter_instance(*tees, mode=0)
-            if self.sweep_plan.outer:
-                simulation.alter_instance(f"v{self.sweep_plan.outer}", dc=outer_val)
-            if self.sweep_plan.inner:
-                simulation.alter_instance(f"v{self.sweep_plan.inner}", dc=inner_val)
-            simulation.operating_point(run=False, analysis_name=f'op{indbias}',
-                                       store='dcop', nodeset=('dcop' if indbias>0 else None))
-            if tees: simulation.alter_instance(*tees, mode=1)
+            if switched: simulation.alter_instance(*switched, mode=0)
+            for swname, swval in ((self.sweep_plan.outer, outer_val), (self.sweep_plan.inner, inner_val)):
+                if swname is not None:
+                    inst, param, scale = sweep_targets[swname]
+                    simulation.alter_instance(inst, **{param: swval*scale})
+            if indbias == 0 and servos:
+                simulation.alter_instance(*servos, mode=1)
+                simulation.operating_point(run=False, analysis_name='op_servo_start', store='dcop')
+                simulation.alter_instance(*servos, mode=0)
+            simulation.operating_point(run=False, analysis_name=f'op{indbias}', store='dcop',
+                    nodeset=('dcop' if (indbias>0 or servos) else None))
+            if switched: simulation.alter_instance(*switched, mode=1)
             simulation.spar(spar_ports, frequencies=freqs, run=False, analysis_name=f'sp{indbias}',
                             nodeset='dcop', opsolve=0)
         return simulation, alts
@@ -201,8 +244,37 @@ class VDriveXtorSParTB(SParTB):
                     biases: Mapping[str, str|float]=DEFAULT_BIASES,gnd_at: str = DEFAULT_GND,
                     sweep_plan: SweepPlan = ZeroSweepPlan(),
                     temp_C: float = DEFAULT_TEMP_C, Z0: float = 50.0):
+        if any(k not in biases.values() for k in ('gate', 'drain')):
+            raise ValueError("Biases must include 'gate' and 'drain'")
         super().__init__(name=name,freq_sweep=freq_sweep,bias_sweep_plan=sweep_plan,
                          ports=ports,biases=biases,temp_C=temp_C,Z0=Z0,gnd_at=gnd_at)
+
+class IDriveXtorSParTB(SParTB):
+    """S-parameters of a transistor biased at a given drain current and drain voltage.
+
+    The gate voltage is solved for (within ``vg_bounds``) so the drain carries the drain current.
+    Sweep names are 'drain_current' and 'drain' (voltage); which is inner and which outer is up
+    to the sweep plan, though typically the drain voltage is outer.  For a p-type device, give
+    negative currents, drain voltages and gate bounds.
+    """
+    DEFAULT_PORTS = (('g','s'), ('d','s'))
+    DEFAULT_GND = 's'
+    def __init__(self, name:str, freq_sweep: Sweep1DLike, vg_bounds: tuple[float, float],
+                    ports: tuple[tuple[str,str], tuple[str,str]]=DEFAULT_PORTS,
+                    gnd_at: str = DEFAULT_GND, sweep_plan: SweepPlan = ZeroSweepPlan(),
+                    normalized_current: bool = False,
+                    temp_C: float = DEFAULT_TEMP_C, Z0: float = 50.0):
+        """
+        Args:
+            vg_bounds: (min, max) gate-source voltage [V].  If the drain current is not reachable
+                within these, the operating point fails.
+            normalized_current: If True, drain currents are per normalized width [A/m].
+        """
+        biases = {'g': IDriveConstraint(*vg_bounds, d='drain_current'), 'd': 'drain',
+                  's': 'gnd', 'b': 'gnd'}
+        super().__init__(name=name, freq_sweep=freq_sweep, bias_sweep_plan=sweep_plan,
+                         ports=ports, biases=biases, temp_C=temp_C, Z0=Z0, gnd_at=gnd_at,
+                         normalized_current=normalized_current)
 
 if __name__ == "__main__":
     import dotenv
@@ -228,5 +300,15 @@ if __name__ == "__main__":
     dut=XtorDUT({'l':2e-6},ref=txmod)
     tb = VDriveXtorSParTB(name="test", freq_sweep=Sweep1D([1e9]),
                           sweep_plan=RectangularSweepPlan(slice(0,1,.1),[3],names=('gate','drain'),),)
+    print(tb.get_simulation(dut,txmod)[0])
+    print(tb.run_isolated_sim(dut,txmod))
+
+
+    # Same transistor biased by drain current instead of gate voltage: the gate voltage is
+    # solved for within vg_bounds, at drain currents of 1-100 uA/um (normalized to the width)
+    tb = IDriveXtorSParTB(name="test_idrive", freq_sweep=Sweep1D([1e9]), vg_bounds=(-.5, 1.5),
+                          sweep_plan=RectangularSweepPlan({'start': 1, 'stop': 100, 'nump': 5}, [.5, 1],
+                                                          names=('drain_current', 'drain')),
+                          normalized_current=True)
     print(tb.get_simulation(dut,txmod)[0])
     print(tb.run_isolated_sim(dut,txmod))

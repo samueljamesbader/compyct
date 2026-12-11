@@ -127,30 +127,42 @@ endmodule
 // idrive. Put cp/cn in series with the path whose current is specified (e.g. a
 // drain), and vp/vn across the controlling port (e.g. gate-source).
 //
-//   - cp -> cn: carries exactly idrive (positive idrive flows into cp from the
-//     external circuit, through the module, and out of cn), with V(cp,cn) = 0.
+//   - cp -> cn: a 0 V sense branch (ammeter). Its current V(is) is an unknown;
+//     positive current flows into cp from the external circuit, through the
+//     module, and out of cn.
 //   - vp -> vn: ideal voltage source whose value is solved for, bounded
 //     smoothly to (vmin, vmax):
 //         V(vp,vn) = vmid + vhalf*tanh(V(vb)/vhalf)
 //     where vb is an unbounded internal unknown starting at 0, i.e. at the
 //     middle of the range. The bounds keep every Newton iterate in a range the
 //     device can handle. vmin and vmax default to 0 and must be set (vmax > vmin).
+//   - vb's KCL row is the servo equation, V(is) = idrive.
 //
-// Written MNA-style, with only current contributions (no node collapse):
-//   - vb's KCL row enforces V(cp,cn) = 0
-//   - ib's voltage is the current through the vp -> vn source [A, numerically],
-//     and ib's KCL row enforces the bounded value of V(vp,vn).
+// mode = 0 (servo, default): as above.
+// mode = 1 (hold): vb's row becomes V(vb) = 0, so V(vp,vn) = vmid and the sense
+//   branch is a plain short. Used for two things:
+//   - Starting the servo. The servo's only handle on V(vb) is the device's
+//     transconductance d(current)/d(V(vp,vn)). A device that has none at the
+//     initial guess (e.g. a transistor at VDS = 0, as at the zero initial
+//     guess) leaves V(vb) undetermined: a singular matrix. So first solve and
+//     store the operating point with mode=1 (the device biased at vmid), then
+//     switch to mode=0 and solve again from the stored solution
+//     (VACASK: nodeset="<stored>").
+//   - Small-signal analyses. There the servo equations would force the
+//     small-signal cp -> cn current to 0, leaving vb undetermined: singular.
+//     Instead, solve and store the operating point with mode=0, then alter to
+//     mode=1 and linearize at the stored solution without re-solving it
+//     (VACASK: nodeset="<stored>" opsolve=0): the bias source holds its
+//     operating-point value. As with bias_tee3.
 //
-// STATIC ANALYSES ONLY: in small-signal analyses the same equations force the
-// small-signal cp -> cn current and voltage to 0, which is not meaningful.
-// If idrive is unreachable within (vmin, vmax), there is no solution: the
-// operating point fails to converge (typically a zero pivot at the vb node).
+// If idrive is unreachable within (vmin, vmax), there is no solution: V(vb)
+// runs off and the operating point fails to converge.
 // Read V(vp,vn) for the bias, not V(vb).
 module idrive_vbiaser(vp, vn, cp, cn);
     inout vp, vn, cp, cn;
     electrical vp, vn, cp, cn;
     electrical vb;   // unbounded servo unknown [V]
-    electrical ib;   // V = current through the bias source, vp -> vn [A, numerically]
+    electrical is;   // V = current through the sense branch, cp -> cn [A, numerically]
 
     (*type="instance", desc="Current forced through cp -> cn"*)
     parameter real idrive = 0;
@@ -158,8 +170,10 @@ module idrive_vbiaser(vp, vn, cp, cn);
     parameter real vmin = 0;
     (*type="instance", desc="Upper bound on V(vp,vn); must be set, > vmin"*)
     parameter real vmax = 0;
+    (*type="instance", desc="0: servo, 1: hold V(vp,vn) (to start the servo, and for small-signal analyses)"*)
+    parameter integer mode = 0 from [0:1];
 
-    real vmid, vhalf;
+    real vmid, vhalf, m;
 
     analog begin
         if (vmax <= vmin)
@@ -167,11 +181,16 @@ module idrive_vbiaser(vp, vn, cp, cn);
         vmid  = (vmax + vmin)/2;
         vhalf = (vmax - vmin)/2;
 
-        // Sense branch: carries idrive; vb's KCL row enforces V(cp,cn) = 0
-        I(cp, cn) <+ idrive;
-        I(vb)     <+ V(cp, cn);
-        // Bias source: current V(ib); ib's KCL row sets V(vp,vn) to the bounded value
-        I(vp, vn) <+ V(ib);
-        I(ib)     <+ V(vp, vn) - (vmid + vhalf*tanh(V(vb)/vhalf));
+        // Sense branch: current V(is); is's KCL row enforces V(cp,cn) = 0
+        I(cp, cn) <+ V(is);
+        I(is)     <+ V(cp, cn);
+
+        // Servo (mode 0): vb's KCL row enforces V(is) = idrive.
+        // Hold (mode 1): vb's KCL row enforces V(vb) = 0.
+        m = mode;
+        I(vb)     <+ (1 - m)*(V(is) - idrive) + m*V(vb);
+
+        // Bias source
+        V(vp, vn) <+ vmid + vhalf*tanh(V(vb)/vhalf);
     end
 endmodule

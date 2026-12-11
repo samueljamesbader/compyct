@@ -86,6 +86,19 @@ class TrivialXtor():
     #    #vu= u0 * VDS / l
     #    #return vu/(1+(vu/vs)**beta)**(1/beta)
 
+    def VG_for_ID(self,ID:float,VD:float,VS:float,VB:float,T:float) -> float:
+        """Gate voltage at which the DC drain current is ID (inverse of ID(), traps at DC)."""
+        from scipy.constants import elementary_charge as q, Boltzmann as kb
+        w=self.patch.f['w']; cg=self.patch.f['cg']; n=self.patch.f['n']
+        vt0=self.patch.f['vt0']; gtrap=self.patch.f['gtrap']
+        vth = kb*T/q
+        VDS=VD-VS
+        # ID = w * n*cg*vth*ln(1+exp(u)) * v,  u = (VGS - vt0 - gtrap*(VDS-VGS))/(n*vth)
+        softplus = ID/(w*n*cg*vth*float(self.v(VDS,T)))
+        if not softplus > 0: raise ValueError(f"ID={ID} not reachable at VDS={VDS}")
+        u = np.log(np.expm1(softplus))
+        return float((u*n*vth + vt0 + gtrap*VDS)/(1+gtrap)) + VS
+
     def Cgg(self,VD:FltOrArr,VG:FltOrArr,VS:FltOrArr,VB:FltOrArr,T:float,
             trap_state:TrapState=None,traps_move:bool=False) -> FltOrArr:
         """Total gate capacitance dQg/dVg = Cgs + Cgd."""
@@ -149,22 +162,32 @@ class TrivialXtor():
             return tb.resultant(data=data, testbench=tb.registry_key(), name=tb.name, # type: ignore
                                 sign=tb._sign, inner=tb.inner, outer=tb.outer,
                                 temp_C=float(tb.temp_C))
-        from compyct.testbenches.spar import VDriveXtorSParTB
-        if isinstance(tb, VDriveXtorSParTB):
+        from compyct.testbenches.spar import IDriveConstraint, IDriveXtorSParTB, VDriveXtorSParTB
+        if isinstance(tb, (VDriveXtorSParTB, IDriveXtorSParTB)):
             # Y-parameters below assume port1=(g,s), port2=(d,s)
             assert tuple(tb.ports)==VDriveXtorSParTB.DEFAULT_PORTS, \
                 f"Analytical S-pars only implemented for ports={VDriveXtorSParTB.DEFAULT_PORTS}"
             for term, voltage_or_net in tb.biases.items():
-                if not (isinstance(voltage_or_net, (int, float))
+                if isinstance(voltage_or_net, IDriveConstraint):
+                    if (term, voltage_or_net.terminal) != ('g', 'd'):
+                        raise ValueError("Analytical model only implements a gate voltage set by the drain current")
+                elif not (isinstance(voltage_or_net, (int, float))
                         or voltage_or_net in (tb.sweep_plan.inner, tb.sweep_plan.outer, 'gnd')):
                     raise ValueError(f"Unrecognized bias {voltage_or_net!r} for terminal {term!r}")
             T = tb.temp_C + 273.15
             freq=tb.freq_sweep.to_numpy()
             w=2*np.pi*freq
+            iscale = self.patch.param_schema.norm_width(self.patch) if tb.normalized_current else 1.0
             sdata={}
             for outer_val, inner_val in tb.sweep_plan.iter_values():
                 netvolts = {tb.sweep_plan.outer: outer_val, tb.sweep_plan.inner: inner_val, 'gnd': 0.0}
-                V = {term: float(netvolts.get(v, v)) for term, v in tb.biases.items()} # type: ignore
+                V = {term: float(netvolts.get(v, v)) for term, v in tb.biases.items() # type: ignore
+                     if not isinstance(v, IDriveConstraint)}
+                if isinstance(c:=tb.biases['g'], IDriveConstraint):
+                    ID = float(netvolts.get(c.value, c.value))*iscale # type: ignore
+                    V['g'] = self.VG_for_ID(ID, VD=V['d'], VS=V['s'], VB=V['b'], T=T)
+                    if not (c.vmin < V['g']-V['s'] < c.vmax):
+                        raise ValueError(f"I_D={ID} needs VGS={V['g']-V['s']}, outside ({c.vmin}, {c.vmax})")
                 # High-frequency small-signal: traps frozen at the operating point
                 kw:dict=dict(VD=V['d'],VG=V['g'],VS=V['s'],VB=V['b'],T=T)
                 cgg=self.Cgg(**kw)

@@ -4,7 +4,7 @@ import os
 import numpy as np
 import pytest
 
-from compyct.definitions.sweep import RectangularSweepPlan
+from compyct.definitions.sweep import RectangularSweepPlan, SweepPlan
 from compyct.definitions.testbench import Result, XtorDUT
 from compyct.testbenches.dc_iv import DCIdVd, DCIdVg, DCSweepTBResult
 
@@ -188,3 +188,98 @@ def test_spar_cgd_internal_vs_external(txmod, dut, analytic):
     assert_spar_match(repeater.run_analyses(), ana(3e-15))
     repeater.alter_addressed(cgdext=.5e-15)
     assert_spar_match(repeater.run_analyses(), ana(2.5e-15))
+
+
+IDRIVE_PLAN = RectangularSweepPlan({'start': 1e-6, 'stop': 1e-4, 'nump': 3}, [.5, 1],
+                                   names=('drain_current', 'drain'))
+VG_BOUNDS = (-.5, 1.5)
+
+def _one_point(inner_name: str, inner_val: float, vd: float):
+    """Sweep plan with a single (VD, inner) point."""
+    from compyct.definitions.sweep import RaggedSweepPlan, Sweep1D
+    return RaggedSweepPlan({vd: Sweep1D([inner_val])}, names=(inner_name, 'drain'))
+
+def make_idrive_tb(plan: SweepPlan = IDRIVE_PLAN, normalized_current=False):
+    from compyct.testbenches.spar import IDriveXtorSParTB
+    return IDriveXtorSParTB("SParI", freq_sweep=[1e8, 1e9, 1e10], vg_bounds=VG_BOUNDS,
+                            sweep_plan=plan, normalized_current=normalized_current)
+
+
+def test_idrive_spar_matches_analytic(txmod, dut, analytic):
+    """S-parameters biased at a drain current match the analytical model, which solves for VG."""
+    tb = make_idrive_tb()
+    assert_spar_match(tb.run_isolated_sim(dut, txmod), analytic.eval_testbench(tb))
+
+
+def test_idrive_spar_normalized_current(txmod, dut, analytic):
+    """Currents per width [A/m] give the same S-parameters as the equivalent absolute currents."""
+    W = dut.norm_width()
+    plan = RectangularSweepPlan({'start': 1e-6/W, 'stop': 1e-4/W, 'nump': 3}, [.5, 1],
+                                names=('drain_current', 'drain'))
+    tb = make_idrive_tb(plan, normalized_current=True)
+    sim = tb.run_isolated_sim(dut, txmod)
+    assert_spar_match(sim, analytic.eval_testbench(tb))
+    absolute = make_idrive_tb().run_isolated_sim(dut, txmod)
+    for (vd, i_per_w), s in sim.data.items():
+        a = next(v for (vd2, i), v in absolute.data.items() if vd2 == vd and np.isclose(i, i_per_w*W))
+        for key in s:
+            np.testing.assert_allclose(s[key], a[key], rtol=RTOL, atol=1e-9)
+
+
+def test_idrive_spar_matches_vdrive(txmod, dut, analytic):
+    """Driving a drain current gives the same S-parameters as driving the gate voltage that
+    produces it (simulation against simulation; the analytical model only supplies VG)."""
+    from compyct.testbenches.spar import VDriveXtorSParTB
+    vd, i_d = 1.0, 1e-5
+    vg = analytic.VG_for_ID(i_d, VD=vd, VS=0, VB=0, T=27 + 273.15)
+    one = lambda name, val: _one_point(name, val, vd)
+    sim_i = make_idrive_tb(one('drain_current', i_d)).run_isolated_sim(dut, txmod)
+    sim_v = VDriveXtorSParTB("SPar", freq_sweep=[1e8, 1e9, 1e10],
+                             sweep_plan=one('gate', vg)).run_isolated_sim(dut, txmod)
+    (s_i,), (s_v,) = sim_i.data.values(), sim_v.data.values()
+    for key in s_i:
+        np.testing.assert_allclose(s_i[key], s_v[key], rtol=RTOL, atol=1e-9, err_msg=key)
+
+
+def test_idrive_spar_unreachable_current_fails(txmod, dut, analytic):
+    """A drain current that no gate voltage within vg_bounds can reach fails the simulation,
+    rather than converging somewhere with too little current."""
+    i_max = float(analytic.ID(1.0, VG_BOUNDS[1], 0, 0, 27 + 273.15))
+    plan = _one_point('drain_current', 10*i_max, 1.0)
+    with pytest.raises(Exception, match="aborted"):
+        make_idrive_tb(plan).run_isolated_sim(dut, txmod)
+
+
+def test_idrive_spar_repeater_alter(txmod, dut, analytic):
+    """Model and instance parameters can be altered and re-run, except, with normalized current,
+    the width (the drive current would not follow it)."""
+    from compyct.definitions.testbench import UnalterableParameterException
+    from compyct.examples.trivial_xtor_defs import TrivialXtor
+    for normalized in (False, True):
+        W = dut.norm_width() if normalized else 1.0
+        plan = RectangularSweepPlan({'start': 1e-6/W, 'stop': 1e-4/W, 'nump': 3}, [.5, 1],
+                                    names=('drain_current', 'drain'))
+        tb = make_idrive_tb(plan, normalized_current=normalized)
+        repeater = tb.get_repeater(dut, txmod)
+        assert_spar_match(repeater.run_analyses(), analytic.eval_testbench(tb))
+
+        repeater.alter_addressed(l=3e-6, vt0=.3)
+        altered = TrivialXtor(analytic.patch | {'l': 3e-6, 'vt0': .3})
+        assert_spar_match(repeater.run_analyses(), altered.eval_testbench(tb))
+
+        if normalized:
+            with pytest.raises(UnalterableParameterException):
+                repeater.alter_addressed(w=2e-6)
+        else:
+            repeater.alter_addressed(w=2e-6)
+            altered = TrivialXtor(altered.patch | {'w': 2e-6})
+            assert_spar_match(repeater.run_analyses(), altered.eval_testbench(tb))
+
+
+def test_idrive_spar_unknown_sweep():
+    """A sweep name that is not one of the biases is an error, not silently ignored."""
+    from compyct.examples.trivial_xtor_defs import get_trivial_xtor_model
+    txmod = get_trivial_xtor_model()
+    tb = make_idrive_tb(RectangularSweepPlan(slice(0, 1, .5), [1], names=('gate', 'drain')))
+    with pytest.raises(ValueError, match="not a bias"):
+        tb.get_simulation(XtorDUT({'l': 2e-6}, ref=txmod), txmod)

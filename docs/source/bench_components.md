@@ -110,7 +110,7 @@ It only makes the hold nodes keep their value over time.
 
 ## Current-driven voltage biaser: `idrive_vbiaser`
 
-Ports `(vp, vn, cp, cn)`, instance parameters `idrive`, `vmin`, `vmax`.
+Ports `(vp, vn, cp, cn)`, instance parameters `idrive`, `vmin`, `vmax`, `mode`.
 `idrive_vbiaser` is a servo: it sets the voltage `V(vp,vn)` so that the
 current through the `cp`→`cn` branch is `idrive`. For example, to bias a
 transistor at a given drain current, put `cp`/`cn` in series with the drain and
@@ -120,39 +120,55 @@ transistor at a given drain current, put `cp`/`cn` in series with the drain and
   vp o──────┐
           ┌─┴─┐
           │ + │  V = vmid + vhalf·tanh(V(vb)/vhalf)
-          │ - │      (vb solved so that V(cp,cn) = 0)
+          │ - │      (vb solved so that V(is) = idrive)
           └─┬─┘
   vn o──────┘
 
-  cp o──────( → idrive )──────o cn       (and V(cp,cn) = 0)
+  cp o──────( 0 V, current V(is) → )──────o cn
 ```
 
-In circuit terms this is a nullor:
-
-- **`cp`–`cn`** has two constraints: it carries exactly `idrive`, and
-  `V(cp,cn) = 0`. Positive `idrive` flows into `cp` from the external circuit,
-  through the module, and out of `cn`.
-- **`vp`–`vn`** has none: it is a voltage source whose value is the one extra
-  unknown, and its current is whatever the circuit needs.
+- **`cp`–`cn`** is a 0 V sense branch (an ammeter). Its current is the
+  internal unknown `V(is)` (in A, numerically). Positive current flows into
+  `cp` from the external circuit, through the module, and out of `cn`.
+- **`vp`–`vn`** is a voltage source whose value is set by the internal unknown
+  `vb`, and its current is whatever the circuit needs.
+- **The servo:** `vb`'s KCL row enforces `V(is) = idrive`.
 
 **Bounds.** The source voltage is bounded smoothly to (`vmin`, `vmax`):
 `V(vp,vn) = vmid + vhalf·tanh(V(vb)/vhalf)`, where `vb` is an unbounded internal
 unknown. A Newton iteration can overshoot in `vb`, but the device only ever sees
-a voltage inside the range, so models with exponentials don't overflow. `vb`
-starts at 0, i.e. `V(vp,vn)` starts at the middle of the range. A hard clamp
-would instead give a zero derivative outside the range and a singular Jacobian.
-`vmin` and `vmax` default to 0, and the model stops with a fatal error unless
-`vmax > vmin`, so the bench must set them.
+a voltage inside the range, so models with exponentials don't overflow. A hard
+clamp would instead give a zero derivative outside the range and a singular
+Jacobian. `vmin` and `vmax` default to 0, and the model stops with a fatal error
+unless `vmax > vmin`, so the bench must set them.
 
 Choose bounds that contain the answer with some margin: if `idrive` is
-unreachable within (`vmin`, `vmax`), there is no solution and the operating
-point fails (typically with a zero pivot at the `vb` node). Bounds that are much
-wider than needed give up the protection. Read the bias as `V(vp,vn)`, not `V(vb)`.
+unreachable within (`vmin`, `vmax`), there is no solution, `vb` runs off, and
+the operating point fails. Bounds that are much wider than needed give up the
+protection. Read the bias as `V(vp,vn)`, not `V(vb)`.
 
-**Formulation.** As in `bias_tee3`, only current contributions are used, so no
-nodes are collapsed. The internal node `vb`'s KCL row enforces
-`V(cp,cn) = 0`. The voltage of the internal node `ib` is the source current, and
-its KCL row sets `V(vp,vn)` to the bounded value.
+**Modes.** With `mode=1` ("hold"), `vb`'s row becomes `V(vb) = 0`: `V(vp,vn)`
+is held at `vmid` and the sense branch is a plain short. The testbench uses
+this twice:
 
-**Static analyses only.** In small-signal analyses the same equations would
-force the small-signal `cp`→`cn` current and voltage to 0, which is not meaningful.
+- **Starting the servo.** Newton's method starts from all unknowns at 0, and
+  the servo's only handle on `vb` is the device's transconductance
+  `d(current)/d(V(vp,vn))`. A transistor at `VDS = 0` has none, so the
+  Jacobian is singular on the first iteration. Instead, solve and store the
+  operating point with `mode=1` (the device biased at `vmid`), then switch to
+  `mode=0` and solve again from the stored solution (VACASK:
+  `nodeset="<stored>"`). Later bias points warm-start from the previous one and
+  don't need this.
+- **Small-signal analyses.** There the servo equations would force the
+  small-signal `cp`→`cn` current to 0, leaving `vb` undetermined. Instead, as
+  with `bias_tee3`, solve and store the operating point with `mode=0`, then
+  switch to `mode=1` and linearize at the stored solution without re-solving it
+  (VACASK: `nodeset="<stored>" opsolve=0`), so the bias source holds its
+  operating-point value.
+
+**Formulation.** The sense branch and the servo use only current contributions,
+so no nodes are collapsed and both modes have the same unknowns (which is what
+lets a solution stored in one mode be reused in the other): the internal node
+`is`'s KCL row enforces `V(cp,cn) = 0`. The bias source is a voltage
+contribution, `V(vp,vn) <+ …`, whose value is never identically 0, so OpenVAF
+gives it its own current unknown rather than collapsing nodes.

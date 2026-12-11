@@ -25,8 +25,9 @@ def get_idrive_vbiaser_model() -> VaModel:
     """Return a singleton current-driven voltage biaser model `idrive_vbiaser` from bench_components.va.
 
     Ports are (vp, vn, cp, cn). Sets V(vp,vn), bounded to (vmin, vmax), so that the
-    current through cp -> cn equals idrive. Instance parameters idrive, vmin, vmax;
-    vmin and vmax must be set (vmax > vmin). Static (DC / operating point) analyses only.
+    current through cp -> cn equals idrive. Instance parameters idrive, vmin, vmax, mode;
+    vmin and vmax must be set (vmax > vmin). mode=1 holds V(vp,vn) at mid-range: solve
+    with it first to start the servo, and switch to it for small-signal analyses.
 
     See docs/source/bench_components.md for how it works and its caveats.
     """

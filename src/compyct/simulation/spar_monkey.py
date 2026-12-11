@@ -55,8 +55,8 @@ def _format_nodeset(nodeset):
     if isinstance(nodeset, str):
         return f'nodeset="{nodeset}"'
     if nodeset:
-        items = '; '.join(f'"{node}"; {format_spectre_value(value)}' for node, value in nodeset.items())
-        return f'nodeset=[{items}]'
+        items = ', '.join(f'"{node}", {format_spectre_value(value)}' for node, value in nodeset.items())
+        return f'nodeset={{{items}}}'  # a (heterogeneous) list, as in VACASK's test_opnodeset.sim
     return None
 
 
