@@ -16,13 +16,23 @@ if TYPE_CHECKING:
 class BenchData: 
     dut: DUT
 
+class UnalterableParameterException(Exception): pass
+
 class AlterableStructure:
-    def __init__(self, alterable_objects: dict[tuple[ParamPlace,tuple[str,...]],frozenset[str]]):
+    def __init__(self, alterable_objects: dict[tuple[ParamPlace,tuple[str|Callable[...,str],...]],frozenset[str]]):
         self._altos = alterable_objects
 
     def without(self, params: Collection[str]) -> Self:
         new_altos = {k:(v - set(params)) for k, v in self._altos.items()}.items()
         return type(self)({k:v for k,v in new_altos if v})
+
+    def with_locked(self, params: Collection[str], message: str) -> Self:
+        def locker() -> str: raise UnalterableParameterException(message)
+        setparams = set(params)
+        new_altos_unlocked = {k:(v - setparams) for k, v in self._altos.items()}.items()
+        new_altos_locked = {(k[0], (locker,*k[1])):(v & setparams) for k, v in self._altos.items()}.items()
+        combined_altos = {k:v for k,v in new_altos_unlocked if v}|{k:v for k,v in new_altos_locked if v}
+        return type(self)(combined_altos)
 
     def nested(self, inside: str) -> Self:
         return type(self)( {(k[0], (inside,*k[1])): v for k, v in self._altos.items()} )
@@ -34,12 +44,13 @@ class AlterableStructure:
 
     def alterable_addresses(self, params: Collection[str])\
             -> dict[tuple[ParamPlace,tuple[str,...]],frozenset[str]] :
-        return {k:v for k,v in self._altos.items() if any(p in v for p in params)}
+        return {(pp,tuple((apart if isinstance(apart, str) else apart()) for apart in addr)):prms
+                for (pp,addr),prms in self._altos.items() if any(p in prms for p in params)}
 
     def __str__(self):
         s = ""
         for (p,aa), v in self._altos.items():
-            s += f"{p}({'/'.join(aa)}): {', '.join(v)}\n"
+            s += f"{p}({'/'.join((str(a) for a in aa))}): {', '.join(v)}\n"
         return s
 
 class Embedding:
@@ -202,7 +213,8 @@ class XtorParamSchema(ParamSchema):
     
     def __init__(self,*args, norm_width_expr:str|None = None,**kwargs):
         super().__init__(*args,**kwargs)
-        self.setup_expr('norm_width',norm_width_expr)
+        self.norm_width_params: list[str] = self.setup_expr('norm_width',norm_width_expr)
+        """Names of the parameters the normalized width depends on."""
 
     def norm_width(self, patch: ParamPatch[Self]) -> float|None:
         return self.eval_expr('norm_width',patch=patch)
