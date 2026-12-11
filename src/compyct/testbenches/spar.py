@@ -82,7 +82,7 @@ class SParTB(TestBench[SParResult],BiasedNPortMixin):
         n = len(self.ports)
         data = {}
         freq = self.freq_sweep.to_numpy()
-        for indbias, (outer_val, inner_val) in enumerate(self.sweep_plan.iter_values()):
+        for indbias, (outer_val, inner_val) in enumerate(self._iter_bias_values()):
             analysis = raw_result[f'sp{indbias}']
             assert isinstance(analysis, SParAnalysis)
             freq = np.asarray(analysis.frequency, dtype=np.float64)

@@ -1,6 +1,9 @@
 // Not a realistic model of any known transistor -- does not even capture pinch-off.
 // But this is a tiny model that looks like typical family curves.
 // Most importantly it is mathematically trivial to validate in Python.
+//
+// The equations are documented in docs/source/trivial_xtor.md and
+// implemented in Python in trivial_xtor_defs.py (TrivialXtor)
 
 `include "disciplines.vams"
 `include "constants.vams"

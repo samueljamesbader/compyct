@@ -11,6 +11,10 @@ if TYPE_CHECKING:
                  analysis_name: Optional[str]=None, **kwargs): ...  # see compyct.simulation.spar_monkey
         def operating_point(self, run: Optional[bool]=False, analysis_name: Optional[str]=None,
                             nodeset: str|dict|None=None, store: Optional[str]=None): ...  # see compyct.simulation.spar_monkey
+        def noise(self, output_node, ref_node, src, variation=None, points=None,
+                  start_frequency=None, stop_frequency=None, points_per_summary=None,
+                  frequencies=None, run: Optional[bool]=False, analysis_name: Optional[str]=None,
+                  **kwargs): ...  # see compyct.simulation.spar_monkey
     from InSpice.Spice.Vacask.Simulation import VacaskSimulation as _InSpiceVacaskSimulation
     class VacaskSimulation(Simulation): ...
     from InSpice.Spice.Netlist import Circuit as _InSpiceCircuit, Node

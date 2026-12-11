@@ -84,7 +84,8 @@ endmodule
 //
 // mode = 0 (DC configuration, default):
 //   - DC feed  (dc <-> rfdc): exact short
-//   - DC block (rf <-> rfdc): exact open
+//   - DC block (rf <-> rfdc): nearly-open (gmin conductance)
+
 // mode = 1 (small-signal configuration):
 //   - DC feed  (dc <-> rfdc): exact open
 //   - DC block (rf <-> rfdc): exact short
@@ -98,6 +99,9 @@ endmodule
 // V(br) <+ 0 formulation would collapse different nodes in each mode, so the
 // stored mode=0 solution would not fit the mode=1 circuit.
 //
+// Note: the rf <-> rfdc gmin conductance helps operating point convergence if
+// e.g. the rf terminal is not connected to anything. gmin here refers to the
+// simulation option which should be a very small value (e.g. VACASK defaults to 1e-12 S)
 // NOT TRANSIENT-SAFE, like bias_tee1.
 module bias_tee3(dc, rf, rfdc);
     inout dc, rf, rfdc;
@@ -118,6 +122,7 @@ module bias_tee3(dc, rf, rfdc);
         // DC block: KCL row of rffeed_i enforces I=0 (mode 0) or V(rf,rfdc)=0 (mode 1)
         I(rf, rfdc)  <+ V(rffeed_i);
         I(rffeed_i)  <+ m*V(rf, rfdc) + (1 - m)*V(rffeed_i);
+        I(rf, rfdc)  <+ (1 - m)*$simparam("gmin", 1e-12)*V(rf, rfdc);
     end
 endmodule
 
@@ -173,7 +178,27 @@ module idrive_vbiaser(vp, vn, cp, cn);
     (*type="instance", desc="0: servo, 1: hold V(vp,vn) (to start the servo, and for small-signal analyses)"*)
     parameter integer mode = 0 from [0:1];
 
-    real vmid, vhalf, m;
+    real vmid, vhalf, m, vbl;
+
+    // Newton step limiting: move at most maxstep from the previous iterate.
+    // Deep in the tanh's saturation, the bias source barely responds to vb, so an
+    // unlimited Newton step can throw vb far into saturation (either side), where
+    // the servo row's dependence on vb vanishes: a singular matrix.
+    analog function real limstep;
+        input vnew, vold, maxstep;
+        real vnew, vold, maxstep, limited;
+        begin
+            if (vnew > vold + maxstep)
+                limited = vold + maxstep;
+            else if (vnew < vold - maxstep)
+                limited = vold - maxstep;
+            else
+                limited = vnew;
+            if (limited != vnew)
+                $discontinuity(-1);
+            limstep = limited;
+        end
+    endfunction
 
     analog begin
         if (vmax <= vmin)
@@ -191,6 +216,7 @@ module idrive_vbiaser(vp, vn, cp, cn);
         I(vb)     <+ (1 - m)*(V(is) - idrive) + m*V(vb);
 
         // Bias source
-        V(vp, vn) <+ vmid + vhalf*tanh(V(vb)/vhalf);
+        vbl = $limit(V(vb), limstep, vhalf);
+        V(vp, vn) <+ vmid + vhalf*tanh(vbl/vhalf);
     end
 endmodule

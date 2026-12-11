@@ -291,9 +291,21 @@ class SweepPlan:
         """Yield ``(outer_val, inner_sweep)`` pairs."""
         raise NotImplementedError("Subclasses must implement iter_sweeps()")
 
-    def iter_values(self) -> Iterator[tuple[float,float]]:
-        """Yield ``(outer_val, inner_val)`` pairs."""
-        raise NotImplementedError(f"Subclass {self.__class__} must implement iter_values()")
+    def iter_values(self, zigzag: bool = False) -> Iterator[tuple[float,float]]:
+        """Yield ``(outer_val, inner_val)`` pairs.
+
+        With ``zigzag``, every other inner sweep is traversed in reverse, so consecutive pairs
+        stay close together across outer values (e.g. for warm-starting operating points).
+
+        >>> plan = RectangularSweepPlan({'start': 0, 'stop': 1, 'nump': 2}, [0, 1, 2])
+        >>> [(float(vo), float(vi)) for vo, vi in plan.iter_values(zigzag=True)]
+        [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (2.0, 0.0), (2.0, 1.0)]
+        """
+        for i, (outer_val, inner_sweep) in enumerate(self.iter_sweeps()):
+            inner_vals = inner_sweep.to_numpy()
+            if zigzag and i % 2: inner_vals = inner_vals[::-1]
+            for inner_val in inner_vals:
+                yield outer_val, inner_val
 
 class ZeroSweepPlan(SweepPlan):
     """Sweep plan with trivial zero sweeps."""
@@ -305,7 +317,7 @@ class ZeroSweepPlan(SweepPlan):
     def iter_sweeps(self) -> Iterator[tuple[float, Sweep1D]]:
         return iter([(0,Sweep1D([0]))])
 
-    def iter_values(self) -> Iterator[tuple[float,float]]:
+    def iter_values(self, zigzag: bool = False) -> Iterator[tuple[float,float]]:
         return iter([(0,0)])
 
 
@@ -332,12 +344,6 @@ class RectangularSweepPlan(SweepPlan):
         for outer_val in self.outer_vals:
             yield outer_val, self.inner_sweep
 
-    def iter_values(self) -> Iterator[tuple[float,float]]:
-        """Yield ``(outer_val, inner_val)`` pairs."""
-        for outer_val, inner_sweep in self.iter_sweeps():
-            for inner_val in inner_sweep.to_numpy():
-                yield outer_val, inner_val
-
 class RaggedSweepPlan(SweepPlan):
     """Sweep plan with a possibly different inner sweep at each outer value.
 
@@ -359,9 +365,3 @@ class RaggedSweepPlan(SweepPlan):
 
     def iter_sweeps(self) -> Iterator[tuple[float, Sweep1D]]:
         yield from self._sweeps.items()
-
-    def iter_values(self) -> Iterator[tuple[float,float]]:
-        """Yield ``(outer_val, inner_val)`` pairs."""
-        for outer_val, inner_sweep in self.iter_sweeps():
-            for inner_val in inner_sweep.to_numpy():
-                yield outer_val, inner_val

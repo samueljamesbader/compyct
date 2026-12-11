@@ -24,6 +24,9 @@ extensions = [
 	'sphinx.ext.napoleon',
 ]
 
+# $...$ and $$...$$ math in Markdown pages
+myst_enable_extensions = ['dollarmath']
+
 source_suffix = {
 	'.rst': 'restructuredtext',
 	'.md': 'markdown',

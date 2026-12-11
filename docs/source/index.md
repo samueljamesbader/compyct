@@ -19,6 +19,7 @@ environment and building these docs.
 
 concepts
 bench_components
+trivial_xtor
 developers
 API Reference <api/compyct>
 ```

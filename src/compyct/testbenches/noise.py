@@ -1,0 +1,171 @@
+from functools import cached_property
+
+from compyct.definitions.sweep import Sweep1D, ZeroSweepPlan
+from compyct.definitions.testbench import Result
+from typing import TYPE_CHECKING, ClassVar, Mapping
+from compyct.util.numbers import DEFAULT_TEMP_C
+from compyct.definitions.testbench import NilEmbedding, TestBench
+from compyct.testbenches.biased_nport_helper import BiasedNPortMixin, IDriveConstraint
+from compyct.testbenches.spar import XtorIDriveScaleMixin
+from compyct.util.serialize import NDArrayFloat  # noqa: TC001 -- needed at runtime, see compyct.util.serialize
+if TYPE_CHECKING:
+    from compyct.definitions.sweep import Sweep1DLike, SweepPlan
+    from compyct.definitions.testbench import DUT, Embedding, Model
+    from compyct.definitions.testbench import AlterableStructure, RawResult
+    from compyct.util.inspice_util import Circuit, Simulation
+
+
+class FlickerResult(Result, kw_only=True):
+    freq: NDArrayFloat
+    """Frequencies [Hz], shared by all bias points."""
+    data: dict[tuple[float,float], dict[str, NDArrayFloat]]
+    """``{(outer_val, inner_val): {'Svout': ..., 'gain': ..., 'Svin': ...}}``, each array indexed
+    by frequency: the one-sided voltage noise PSD at the open port 2 [V²/Hz], the power gain
+    |V(port 2)/V(port 1)|², and the PSD referred to the port 1 voltage, Svout/gain [V²/Hz]."""
+    name: str
+    outer: str|None
+    inner: str|None
+    temp_C: float
+
+
+class FlickerTB(TestBench[FlickerResult],BiasedNPortMixin):
+    """Small-signal noise of a biased two-port.
+
+    Port 1 is driven by an ideal voltage source (RF-shorting it, and the input reference for the
+    gain); port 2 is left open, and its voltage noise is the output.  Since port 2 is open, any bias
+    on its terminals must come through a bias tee (i.e. not share its net), otherwise the bias
+    source shorts the output and the noise is zero.
+    """
+    def __init__(self, name:str, freq_sweep: Sweep1DLike,
+                    ports: tuple[tuple[str,str], tuple[str,str]],
+                    biases: Mapping[str, str|float|IDriveConstraint],
+                    bias_sweep_plan: SweepPlan = ZeroSweepPlan(), gnd_at:str|None = 'port1m',
+                    temp_C: float = DEFAULT_TEMP_C,
+                    embedding: Embedding = NilEmbedding()):
+        super().__init__(name, embedding=embedding)
+        if len(ports) != 2:
+            raise ValueError(f"{type(self).__name__} needs exactly two ports, got {len(ports)}")
+        self.freq_sweep = Sweep1D(freq_sweep)
+        self.sweep_plan = bias_sweep_plan
+        self.temp_C = temp_C
+        self.ports = ports
+        self.biases = biases
+        self.gnd_at = gnd_at
+
+    @cached_property
+    def _freqs(self) -> NDArrayFloat:
+        return self.freq_sweep.to_numpy()
+
+    def port_func(self, circuit:Circuit, portno: int, portp: str, portm: str):
+        if portno == 1:
+            circuit.V('port1', portp, portm, 0)
+        else:
+            # Left open: its voltage is the noise output
+            self._output_nets = (portp, portm)
+
+    def analysis_func(self, simulation: Simulation, bias_ind: int, nodeset: str, opsolve: int):
+        # A net merged into ground (gnd_at) no longer exists by name
+        node_names = set(simulation.circuit.node_names)
+        outp, outm = (n if n in node_names else None for n in self._output_nets)
+        if outp is None:
+            outp, outm = outm, None
+        if outp is None:
+            raise ValueError(f"{self.name}: both terminals of port 2 are grounded")
+        simulation.noise(outp, outm, 'Vport1', frequencies=self._freqs, run=False,
+                         analysis_name=f'noise{bias_ind}', nodeset=nodeset, opsolve=opsolve)
+
+    def get_simulation(self, dut: DUT, model: Model, override_mparams: dict[str,str]={})\
+            -> tuple[Simulation, AlterableStructure]:
+
+        circuit, alts, tees, servos, sweep_targets \
+            = self._netlisting_helper(dut, model,override_mparams=override_mparams)
+        simulation=self._simulation_helper(circuit,tees,servos,sweep_targets,self.analysis_func)
+        return simulation, alts
+
+    resultant: ClassVar[type[FlickerResult]] = FlickerResult
+    def process_raw_simulation_result(self, raw_result: RawResult, dut: DUT) -> FlickerResult:
+        import numpy as np
+        from compyct.simulation.spar_monkey import VacaskNoiseAnalysis
+        data = {}
+        freq = self.freq_sweep.to_numpy()
+        for indbias, (outer_val, inner_val) in enumerate(self._iter_bias_values()):
+            analysis = raw_result[f'noise{indbias}']
+            assert isinstance(analysis, VacaskNoiseAnalysis)
+            freq = np.asarray(analysis.frequency, dtype=np.float64)
+            svout = np.asarray(analysis.onoise, dtype=np.float64)
+            gain = np.asarray(analysis.gain, dtype=np.float64)
+            # float(): numpy scalars aren't serializable
+            data[(float(outer_val), float(inner_val))] = {
+                'Svout': svout.copy(), 'gain': gain.copy(), 'Svin': svout/gain}
+        return self.resultant(freq=freq, data=data, testbench=self.registry_key(), name=self.name,
+                              outer=self.sweep_plan.outer, inner=self.sweep_plan.inner,
+                              temp_C=float(self.temp_C))
+
+
+class XtorVDriveFlickerTB(FlickerTB):
+    """Noise of a transistor biased at given gate and drain voltages (sweeps 'gate', 'drain').
+
+    The gate is RF-shorted by port 1; the drain is open at RF (fed through a bias tee) and its
+    voltage noise is the output.  ``Svin`` is the gate-referred voltage noise.
+    """
+    DEFAULT_PORTS = (('g','s'), ('d','s'))
+    DEFAULT_BIASES = {'g':'gate', 'd':'drain', 's':'gnd', 'b':'gnd'}
+    DEFAULT_GND = 's'
+    def __init__(self, name:str, freq_sweep: Sweep1DLike,
+                    ports: tuple[tuple[str,str], tuple[str,str]]=DEFAULT_PORTS,
+                    biases: Mapping[str, str|float]=DEFAULT_BIASES,gnd_at: str = DEFAULT_GND,
+                    sweep_plan: SweepPlan = ZeroSweepPlan(),
+                    temp_C: float = DEFAULT_TEMP_C):
+        if any(k not in biases.values() for k in ('gate', 'drain')):
+            raise ValueError("Biases must include 'gate' and 'drain'")
+        super().__init__(name=name,freq_sweep=freq_sweep,bias_sweep_plan=sweep_plan,
+                         ports=ports,biases=biases,temp_C=temp_C,gnd_at=gnd_at)
+
+
+class XtorIDriveFlickerTB(XtorIDriveScaleMixin, FlickerTB):
+    """Noise of a transistor biased at a given drain current and drain voltage.
+
+    As :class:`XtorVDriveFlickerTB`, but the gate voltage is solved for (within ``vg_bounds``) so
+    the drain carries the drain current, as in
+    :class:`~compyct.testbenches.spar.IDriveXtorSParTB`.  Sweep names are 'drain_current' and
+    'drain' (voltage).
+    """
+    DEFAULT_PORTS = (('g','s'), ('d','s'))
+    DEFAULT_GND = 's'
+    def __init__(self, name:str, freq_sweep: Sweep1DLike, vg_bounds: tuple[float, float],
+                    ports: tuple[tuple[str,str], tuple[str,str]]=DEFAULT_PORTS,
+                    gnd_at: str = DEFAULT_GND, sweep_plan: SweepPlan = ZeroSweepPlan(),
+                    normalized_current: bool = False,
+                    temp_C: float = DEFAULT_TEMP_C):
+        """
+        Args:
+            vg_bounds: (min, max) gate-source voltage [V].  If the drain current is not reachable
+                within these, the operating point fails.
+            normalized_current: If True, drain currents are per normalized width [A/m].
+        """
+        biases = {'g': IDriveConstraint(*vg_bounds, d='drain_current'), 'd': 'drain',
+                  's': 'gnd', 'b': 'gnd'}
+        self.normalized_current=normalized_current
+        super().__init__(name=name, freq_sweep=freq_sweep, bias_sweep_plan=sweep_plan,
+                         ports=ports, biases=biases, temp_C=temp_C, gnd_at=gnd_at)
+
+if __name__ == "__main__":
+    import dotenv
+    dotenv.load_dotenv()
+
+    from compyct.definitions.sweep import RectangularSweepPlan
+    from compyct.definitions.testbench import XtorDUT
+    from compyct.examples.trivial_xtor_defs import get_trivial_xtor_model
+    txmod = get_trivial_xtor_model()
+    dut=XtorDUT({'l':2e-6},ref=txmod)
+    tb = XtorVDriveFlickerTB(name="test", freq_sweep=Sweep1D([1e3, 1e6]),
+                             sweep_plan=RectangularSweepPlan(slice(0,1,.5),[1],names=('gate','drain'),),)
+    print(tb.get_simulation(dut,txmod)[0])
+    print(tb.run_isolated_sim(dut,txmod))
+
+    tb = XtorIDriveFlickerTB(name="test_idrive", freq_sweep=Sweep1D([1e3, 1e6]), vg_bounds=(-.5, 1.5),
+                             sweep_plan=RectangularSweepPlan({'start': 1, 'stop': 100, 'nump': 3}, [1],
+                                                             names=('drain_current', 'drain')),
+                             normalized_current=True)
+    print(tb.get_simulation(dut,txmod)[0])
+    print(tb.run_isolated_sim(dut,txmod))

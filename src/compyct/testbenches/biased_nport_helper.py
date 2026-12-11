@@ -48,6 +48,13 @@ class BiasedNPortMixin:
         (the drive current would not follow).  Default: currents are absolute."""
         return 1.0, []
 
+    def _iter_bias_values(self):
+        """The bias points ``(outer_val, inner_val)``, in simulation order (bias_ind).
+
+        Zigzagged, so each operating point is warm-started from a nearby one, rather than
+        jumping from the end of one inner sweep to the start of the next."""
+        return self.sweep_plan.iter_values(zigzag=True)
+
     def _netlisting_helper(self, dut:DUT, model: Model, override_mparams={})\
             -> tuple[Circuit, AlterableStructure, list[str], list[str], dict[str,tuple[str,str,float]] ]:
         from compyct.util.inspice_util import new_circuit, simulation_from_circuit
@@ -134,7 +141,7 @@ class BiasedNPortMixin:
         # (same as small-signal mode), do a solve there before switching the servos on.  Otherwise
         # the device generally has no transconductance initially, which makes the servo singular.
         switched = tees + servos
-        for bias_ind, (outer_val, inner_val) in enumerate(self.sweep_plan.iter_values()):
+        for bias_ind, (outer_val, inner_val) in enumerate(self._iter_bias_values()):
             if switched: simulation.alter_instance(*switched, mode=0)
             for swname, swval in ((self.sweep_plan.outer, outer_val), (self.sweep_plan.inner, inner_val)):
                 if swname is not None:

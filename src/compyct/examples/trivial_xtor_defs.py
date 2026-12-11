@@ -25,6 +25,10 @@ type TrapState = dict[str,float]|None
 type FltOrArr = float|np.ndarray
 
 class TrivialXtor():
+    """Analytical model of trivial_xtor.va, for validating testbenches against simulation.
+
+    Equations from ``docs/source/trivial_xtor.md``.
+    """
     def __init__(self, patch: ParamPatch[XtorParamSchema]) -> None:
         self.patch=patch
 
@@ -162,48 +166,78 @@ class TrivialXtor():
             return tb.resultant(data=data, testbench=tb.registry_key(), name=tb.name, # type: ignore
                                 sign=tb._sign, inner=tb.inner, outer=tb.outer,
                                 temp_C=float(tb.temp_C))
-        from compyct.testbenches.biased_nport_helper import IDriveConstraint
         from compyct.testbenches.spar import IDriveXtorSParTB, VDriveXtorSParTB
+        from compyct.testbenches.noise import XtorIDriveFlickerTB, XtorVDriveFlickerTB
         if isinstance(tb, (VDriveXtorSParTB, IDriveXtorSParTB)):
-            # Y-parameters below assume port1=(g,s), port2=(d,s)
-            assert tuple(tb.ports)==VDriveXtorSParTB.DEFAULT_PORTS, \
-                f"Analytical S-pars only implemented for ports={VDriveXtorSParTB.DEFAULT_PORTS}"
-            for term, voltage_or_net in tb.biases.items():
-                if isinstance(voltage_or_net, IDriveConstraint):
-                    if (term, voltage_or_net.terminal) != ('g', 'd'):
-                        raise ValueError("Analytical model only implements a gate voltage set by the drain current")
-                elif not (isinstance(voltage_or_net, (int, float))
-                        or voltage_or_net in (tb.sweep_plan.inner, tb.sweep_plan.outer, 'gnd')):
-                    raise ValueError(f"Unrecognized bias {voltage_or_net!r} for terminal {term!r}")
-            T = tb.temp_C + 273.15
             freq=tb.freq_sweep.to_numpy()
             w=2*np.pi*freq
-            iscale = self.patch.param_schema.norm_width(self.patch) \
-                if getattr(tb, 'normalized_current', False) else 1.0
             sdata={}
-            for outer_val, inner_val in tb.sweep_plan.iter_values():
-                netvolts = {tb.sweep_plan.outer: outer_val, tb.sweep_plan.inner: inner_val, 'gnd': 0.0}
-                V = {term: float(netvolts.get(v, v)) for term, v in tb.biases.items() # type: ignore
-                     if not isinstance(v, IDriveConstraint)}
-                if isinstance(c:=tb.biases['g'], IDriveConstraint):
-                    ID = float(netvolts.get(c.value, c.value))*iscale # type: ignore
-                    V['g'] = self.VG_for_ID(ID, VD=V['d'], VS=V['s'], VB=V['b'], T=T)
-                    if not (c.vmin < V['g']-V['s'] < c.vmax):
-                        raise ValueError(f"I_D={ID} needs VGS={V['g']-V['s']}, outside ({c.vmin}, {c.vmax})")
-                # High-frequency small-signal: traps frozen at the operating point
-                kw:dict=dict(VD=V['d'],VG=V['g'],VS=V['s'],VB=V['b'],T=T)
+            for bias, kw in self._biased_nport_points(tb):
                 cgg=self.Cgg(**kw)
                 gm=self.GM(**kw,traps_move=False)
                 gds=self.Gds(**kw,traps_move=False)
                 cgd=self.Cgd(**kw)
-                r=sdata[(float(outer_val), float(inner_val))]={}
+                r=sdata[bias]={}
                 r['S11'],r['S12'],r['S21'],r['S22'] = (np.asarray(s,dtype=complex) for s in
                     y2s(y11=1j*w*cgg, y12=-1j*w*cgd, y21=gm-1j*w*cgd, y22=gds+1j*w*cgd, z0=tb.Z0))
             return tb.resultant(freq=freq, data=sdata, testbench=tb.registry_key(), name=tb.name, # type: ignore
                                 outer=tb.sweep_plan.outer, inner=tb.sweep_plan.inner,
                                 temp_C=float(tb.temp_C), Z0=float(tb.Z0))
+        elif isinstance(tb, (XtorVDriveFlickerTB, XtorIDriveFlickerTB)):
+            # Gate RF-shorted by port 1's source, drain open: the drain current noise
+            # (flicker_noise(fnscale*VGS, 1)) sees only y22, and v_out = -(y21/y22) v_in.
+            # At these low frequencies the traps matter: V(trap) = H*V(d,g), H = 1/(1+jw*ttrap)
+            # (rtrap=1), shifting the threshold by gtrap*V(trap), i.e. id += -gm*gtrap*H*(vd-vg).
+            freq=tb.freq_sweep.to_numpy()
+            w=2*np.pi*freq
+            H = 1/(1+1j*w*self.patch.f['ttrap'])
+            gtrap = self.patch.f['gtrap']
+            ndata={}
+            for bias, kw in self._biased_nport_points(tb):
+                gm=self.GM(**kw,traps_move=False)
+                gds=self.Gds(**kw,traps_move=False)
+                cgd=self.Cgd(**kw)
+                y21 = gm*(1+gtrap*H) - 1j*w*cgd
+                y22 = gds - gm*gtrap*H + 1j*w*cgd
+                sid = self.patch.f['fnscale']*np.abs(kw['VG']-kw['VS'])/freq
+                ndata[bias] = {'Svout': sid/np.abs(y22)**2, 'gain': np.abs(y21/y22)**2,
+                               'Svin': sid/np.abs(y21)**2}
+            return tb.resultant(freq=freq, data=ndata, testbench=tb.registry_key(), name=tb.name, # type: ignore
+                                outer=tb.sweep_plan.outer, inner=tb.sweep_plan.inner,
+                                temp_C=float(tb.temp_C))
         else:
             raise NotImplementedError(f"Evaluation for testbench type {type(tb).__name__} is not implemented")
+
+    def _biased_nport_points(self, tb):
+        """For a BiasedNPortMixin testbench with ports (g,s), (d,s): yields, for each bias point,
+        its ``(outer_val, inner_val)`` key and the terminal voltages and temperature as keyword
+        arguments for the small-signal quantities, solving for VG under an IDriveConstraint."""
+        from compyct.testbenches.biased_nport_helper import IDriveConstraint
+        # The small-signal analytics assume port1=(g,s), port2=(d,s)
+        assert tuple(tb.ports)==(('g','s'), ('d','s')), \
+            f"Analytical small-signal model only implemented for ports=(('g','s'), ('d','s'))"
+        for term, voltage_or_net in tb.biases.items():
+            if isinstance(voltage_or_net, IDriveConstraint):
+                if (term, voltage_or_net.terminal) != ('g', 'd'):
+                    raise ValueError("Analytical model only implements a gate voltage set by the drain current")
+            elif not (isinstance(voltage_or_net, (int, float))
+                    or voltage_or_net in (tb.sweep_plan.inner, tb.sweep_plan.outer, 'gnd')):
+                raise ValueError(f"Unrecognized bias {voltage_or_net!r} for terminal {term!r}")
+        T = tb.temp_C + 273.15
+        iscale = self.patch.param_schema.norm_width(self.patch) \
+            if getattr(tb, 'normalized_current', False) else 1.0
+        for outer_val, inner_val in tb.sweep_plan.iter_values():
+            netvolts = {tb.sweep_plan.outer: outer_val, tb.sweep_plan.inner: inner_val, 'gnd': 0.0}
+            V = {term: float(netvolts.get(v, v)) for term, v in tb.biases.items() # type: ignore
+                 if not isinstance(v, IDriveConstraint)}
+            if isinstance(c:=tb.biases['g'], IDriveConstraint):
+                ID = float(netvolts.get(c.value, c.value))*iscale # type: ignore
+                V['g'] = self.VG_for_ID(ID, VD=V['d'], VS=V['s'], VB=V['b'], T=T)
+                if not (c.vmin < V['g']-V['s'] < c.vmax):
+                    raise ValueError(f"I_D={ID} needs VGS={V['g']-V['s']}, outside ({c.vmin}, {c.vmax})")
+            # High-frequency small-signal: traps frozen at the operating point
+            yield (float(outer_val), float(inner_val)), \
+                dict(VD=V['d'],VG=V['g'],VS=V['s'],VB=V['b'],T=T)
 
     # Below is an OLD implementation of the analog to eval_testbench
     # based on a different framework

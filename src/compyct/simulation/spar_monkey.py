@@ -31,7 +31,8 @@ import numpy as np
 
 from InSpice.Probe.WaveForm import Analysis
 from InSpice.Spice import Simulation as _simulation_module
-from InSpice.Spice.AnalysisParameters import AnalysisParameters, OperatingPointAnalysisParameters
+from InSpice.Spice.AnalysisParameters import (AnalysisParameters, NoiseAnalysisParameters,
+                                              OperatingPointAnalysisParameters)
 from InSpice.Spice.Simulation import Simulation
 from InSpice.Spice.Spectre import format_spectre_value
 from InSpice.Spice.Vacask.RawFile import VacaskRawFile
@@ -203,6 +204,157 @@ def _impl_spar(self, ports, frequencies=None, variation=None, number_of_points=N
 
 
 ####################################################################################################
+# Small-signal noise
+#
+# InSpice's noise() is ngspice-only: it has no Spectre rendering (so VACASK silently drops it) and
+# VACASK's raw file plot isn't recognized.  It is extended here, keeping the ngspice signature, with
+# explicit frequencies and the stored-operating-point controls (nodeset/store/opsolve/writeop).
+
+NOISE_PLOT_NAME = 'Small-Signal Noise Analysis'
+"""Plotname VACASK writes into ``noise`` raw files."""
+
+_NOISE_CONTRIB_RE = re.compile(r'n\((.+)\)')
+
+
+class VacaskNoiseAnalysisParameters(NoiseAnalysisParameters):
+
+    """Noise analysis parameters, also renderable as a VACASK ``noise`` analysis."""
+
+    def __init__(self, output_node, ref_node, src, variation=None, points=None,
+                 start_frequency=None, stop_frequency=None, points_per_summary=None,
+                 frequencies=None, nodeset=None, store=None, opsolve=None, writeop=None):
+        self._output_node = str(output_node)
+        self._ref_node = None if ref_node is None else str(ref_node)
+        output = (f'V({self._output_node})' if self._ref_node is None
+                  else f'V({self._output_node}, {self._ref_node})')
+        src = None if src is None else _element_name(src)
+        super().__init__(output, src, variation, points,
+                         None if start_frequency is None else as_Hz(start_frequency),
+                         None if stop_frequency is None else as_Hz(stop_frequency),
+                         points_per_summary)
+
+        sweep_args = (variation, points, start_frequency, stop_frequency)
+        if frequencies is not None:
+            if any(a is not None for a in sweep_args):
+                raise ValueError("Give either frequencies or a (variation, points, "
+                                 "start_frequency, stop_frequency) sweep, not both")
+            self._frequencies = [float(as_Hz(f)) for f in np.atleast_1d(frequencies)]
+            if not self._frequencies:
+                raise ValueError("frequencies must not be empty")
+        else:
+            if any(a is None for a in sweep_args):
+                raise ValueError("Give frequencies, or all of variation, points, "
+                                 "start_frequency and stop_frequency")
+            if variation not in ('dec', 'oct', 'lin'):
+                raise ValueError("variation must be 'dec' or 'lin' or 'oct'")
+            self._frequencies = None
+
+        if opsolve is not None and not opsolve and not isinstance(nodeset, str):
+            raise ValueError("opsolve=0 requires nodeset to name a stored solution")
+        self._nodeset = nodeset
+        self._store = store
+        self._opsolve = opsolve
+        self._writeop = writeop
+
+    def to_spice(self):
+        if (self._frequencies is not None or self._nodeset is not None or self._store is not None
+                or self._opsolve is not None or self._writeop is not None):
+            raise NotImplementedError("noise frequencies/nodeset/store/opsolve/writeop "
+                                      "are only implemented for VACASK")
+        return super().to_spice()
+
+    def to_spectre(self, simulation=None):
+        if self._ref_node is None:
+            out = f'out="{self._output_node}"'
+        else:
+            out = f'out=["{self._output_node}", "{self._ref_node}"]'
+        parts = [f'analysis {self.analysis_name} noise', out]
+        if self.src is not None:
+            parts.append(f'in="{self.src}"')
+        if self._frequencies is not None:
+            # Full precision: format_spectre_value rounds to 6 significant digits
+            parts.append('values=[' + ', '.join(repr(f) for f in self._frequencies) + ']')
+        else:
+            # VACASK's lin 'points' counts intervals, ngspice's counts points
+            n = self.points - 1 if self.variation == 'lin' else self.points
+            parts += [f'from={format_spectre_value(self.start_frequency)}',
+                      f'to={format_spectre_value(self.stop_frequency)}',
+                      f'mode="{self.variation}"', f'points={n}']
+        if (nodeset := _format_nodeset(self._nodeset)) is not None:
+            parts.append(nodeset)
+        if self._store is not None:
+            parts.append(f'store="{self._store}"')
+        if self._opsolve is not None:
+            parts.append(f'opsolve={int(bool(self._opsolve))}')
+        if self._writeop is not None:
+            parts.append(f'writeop={int(bool(self._writeop))}')
+        return [' '.join(parts)]
+
+
+class VacaskNoiseAnalysis(Analysis):
+
+    """Result of a VACASK small-signal noise analysis.
+
+    ``frequency`` [Hz]; ``onoise``, the total output-referred one-sided noise PSD [V²/Hz];
+    ``gain``, the power gain ``|H|^2`` from the input source to the output; and ``contributions``,
+    ``{instance: PSD}`` (or ``{'instance,contrib': PSD}`` with ``save full``), output-referred.
+    The input-referred PSD is ``onoise/gain``.
+    """
+
+    def __init__(self, simulation, frequency, onoise, gain, contributions):
+        super().__init__(simulation=simulation)
+        self._frequency = np.asarray(frequency)
+        self._onoise = np.asarray(onoise)
+        self._gain = np.asarray(gain)
+        self._contributions = contributions
+
+    @property
+    def frequency(self):
+        return self._frequency
+
+    @property
+    def onoise(self):
+        return self._onoise
+
+    @property
+    def gain(self):
+        return self._gain
+
+    @property
+    def contributions(self):
+        return dict(self._contributions)
+
+
+def _to_noise_analysis(raw_file):
+    variables = raw_file.variables
+    contributions = {m.group(1): np.real(v.data) for name, v in variables.items()
+                     if (m := _NOISE_CONTRIB_RE.fullmatch(name))}
+    return VacaskNoiseAnalysis(simulation=raw_file.simulation,
+                               frequency=np.real(variables['frequency'].data),
+                               onoise=np.real(variables['onoise'].data),
+                               gain=np.real(variables['gain'].data),
+                               contributions=contributions)
+
+
+def _impl_noise(self, output_node, ref_node, src, variation=None, points=None,
+                start_frequency=None, stop_frequency=None, points_per_summary=None,
+                frequencies=None, nodeset=None, store=None, opsolve=None, writeop=None):
+    """Perform a small-signal noise analysis.
+
+    The output is the voltage ``V(output_node, ref_node)`` (``ref_node=None`` for ground); *src*
+    is the input source for the gain.  Give the frequencies either as an ngspice-style sweep
+    (*variation* in ``dec``/``oct``/``lin``, *points*, *start_frequency*, *stop_frequency*) or,
+    VACASK only, as an explicit list (*frequencies*).  *nodeset*, *store*, *opsolve* and *writeop*
+    (VACASK only) control the operating point, as for VACASK's ``noise`` analysis.
+    """
+    self._add_analysis(VacaskNoiseAnalysisParameters(
+        output_node, ref_node, src, variation=variation, points=points,
+        start_frequency=start_frequency, stop_frequency=stop_frequency,
+        points_per_summary=points_per_summary, frequencies=frequencies,
+        nodeset=nodeset, store=store, opsolve=opsolve, writeop=writeop))
+
+
+####################################################################################################
 # Stored operating points
 #
 # A small-signal analysis can linearize at a solution stored by an earlier analysis instead of
@@ -250,6 +402,8 @@ _original_vacask_to_analysis = VacaskRawFile.to_analysis
 def _vacask_to_analysis(self: VacaskRawFile):
     if self.plot_name == SPAR_PLOT_NAME:
         return _to_spar_analysis(self)
+    if self.plot_name == NOISE_PLOT_NAME:
+        return _to_noise_analysis(self)
     return _original_vacask_to_analysis(self)
 
 
@@ -277,5 +431,6 @@ def _install(name, impl):
 if not hasattr(Simulation, 'spar'):
     _install('spar', _impl_spar)
     _install('operating_point', _impl_operating_point)
+    _install('noise', _impl_noise)
     VacaskRawFile.to_analysis = _vacask_to_analysis # type: ignore -- expanding allowed analyses
     VacaskSimulation.to_spectre = _vacask_to_spectre # type: ignore -- expanding allowed analyses

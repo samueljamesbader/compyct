@@ -283,3 +283,91 @@ def test_idrive_spar_unknown_sweep():
     tb = make_idrive_tb(RectangularSweepPlan(slice(0, 1, .5), [1], names=('gate', 'drain')))
     with pytest.raises(ValueError, match="not a bias"):
         tb.get_simulation(XtorDUT({'l': 2e-6}, ref=txmod), txmod)
+
+
+FLICKER_FREQS = [10, 1e2, 1e3, 1e4, 1e6]
+"""Spanning the trap corner (1/(2*pi*ttrap) ~ 160 Hz), which the analytical noise model includes."""
+FLICKER_PLAN = RectangularSweepPlan(slice(.25, 1, .25), [.1, .5, 1], names=('gate', 'drain'))
+
+def make_flicker_tb(plan: SweepPlan = FLICKER_PLAN):
+    from compyct.testbenches.noise import XtorVDriveFlickerTB
+    return XtorVDriveFlickerTB("Flicker", freq_sweep=FLICKER_FREQS, sweep_plan=plan)
+
+def make_idrive_flicker_tb(plan: SweepPlan = IDRIVE_PLAN, normalized_current=False):
+    from compyct.testbenches.noise import XtorIDriveFlickerTB
+    return XtorIDriveFlickerTB("FlickerI", freq_sweep=FLICKER_FREQS, vg_bounds=VG_BOUNDS,
+                               sweep_plan=plan, normalized_current=normalized_current)
+
+def assert_flicker_match(sim, ana):
+    """Simulated and analytical noise agree, to within simulator tolerances."""
+    from compyct.testbenches.noise import FlickerResult
+    assert type(sim) is type(ana) is FlickerResult
+    for field in ('testbench', 'name', 'inner', 'outer', 'temp_C'):
+        assert getattr(sim, field) == getattr(ana, field), field
+    np.testing.assert_allclose(sim.freq, ana.freq)
+    assert sim.data.keys() == ana.data.keys()
+    for bias in sim.data:
+        s, a = sim.data[bias], ana.data[bias]
+        assert s.keys() == a.keys()
+        for key in s:
+            np.testing.assert_allclose(s[key], a[key], rtol=RTOL, atol=0,
+                                       err_msg=f"{bias}, {key}")
+
+def test_flicker_matches_analytic(txmod, dut, analytic):
+    """Drain-voltage noise, gain and gate-referred noise over a grid of (VG, VD) match the
+    analytical model, including the traps below their corner frequency.  Well above it,
+    Svin = fnscale*VGS/(f*gm^2), as in the old framework's LFNoise."""
+    tb = make_flicker_tb()
+    sim = tb.run_isolated_sim(dut, txmod)
+    assert_flicker_match(sim, analytic.eval_testbench(tb))
+    # Well above the trap corner, the gate-referred noise is the old LFNoise svg
+    hf = sim.freq > 1e5
+    for (vd, vg), s in sim.data.items():
+        gm = analytic.GM(VD=vd, VG=vg, VS=0, VB=0, T=27 + 273.15, traps_move=False)
+        np.testing.assert_allclose(s['Svin'][hf], analytic.patch.f['fnscale']*vg/sim.freq[hf]/gm**2,
+                                   rtol=RTOL)
+
+
+def test_flicker_repeater_alter(txmod, dut, analytic):
+    """Altering model (fnscale) and instance (l) parameters through the repeater matches the
+    analytical model."""
+    from compyct.examples.trivial_xtor_defs import TrivialXtor
+    tb = make_flicker_tb()
+    repeater = tb.get_repeater(dut, txmod)
+    assert_flicker_match(repeater.run_analyses(), analytic.eval_testbench(tb))
+
+    repeater.alter_addressed(fnscale=.25, l=3e-6)
+    altered = TrivialXtor(analytic.patch | {'fnscale': .25, 'l': 3e-6})
+    assert_flicker_match(repeater.run_analyses(), altered.eval_testbench(tb))
+
+
+def test_idrive_flicker_matches_analytic(txmod, dut, analytic):
+    """Noise biased at a drain current matches the analytical model, which solves for VG."""
+    tb = make_idrive_flicker_tb()
+    assert_flicker_match(tb.run_isolated_sim(dut, txmod), analytic.eval_testbench(tb))
+
+
+def test_idrive_flicker_matches_vdrive(txmod, dut, analytic):
+    """Driving a drain current gives the same noise as driving the gate voltage that produces it
+    (simulation against simulation; the analytical model only supplies VG)."""
+    vd, i_d = 1.0, 1e-5
+    vg = analytic.VG_for_ID(i_d, VD=vd, VS=0, VB=0, T=27 + 273.15)
+    one = lambda name, val: _one_point(name, val, vd)
+    sim_i = make_idrive_flicker_tb(one('drain_current', i_d)).run_isolated_sim(dut, txmod)
+    sim_v = make_flicker_tb(one('gate', vg)).run_isolated_sim(dut, txmod)
+    (s_i,), (s_v,) = sim_i.data.values(), sim_v.data.values()
+    for key in s_i:
+        np.testing.assert_allclose(s_i[key], s_v[key], rtol=RTOL, err_msg=key)
+
+
+def test_flicker_result_roundtrip(tmp_path, txmod, dut):
+    sim = make_flicker_tb().run_isolated_sim(dut, txmod)
+    path = tmp_path / "flicker.msgpack"
+    sim.save(path)
+    out = Result.load(path)
+    assert type(out) is type(sim)
+    np.testing.assert_array_equal(out.freq, sim.freq)
+    assert out.data.keys() == sim.data.keys()
+    for bias in sim.data:
+        for key in sim.data[bias]:
+            np.testing.assert_array_equal(out.data[bias][key], sim.data[bias][key])
