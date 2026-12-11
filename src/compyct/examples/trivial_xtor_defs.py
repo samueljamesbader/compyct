@@ -162,7 +162,8 @@ class TrivialXtor():
             return tb.resultant(data=data, testbench=tb.registry_key(), name=tb.name, # type: ignore
                                 sign=tb._sign, inner=tb.inner, outer=tb.outer,
                                 temp_C=float(tb.temp_C))
-        from compyct.testbenches.spar import IDriveConstraint, IDriveXtorSParTB, VDriveXtorSParTB
+        from compyct.testbenches.biased_nport_helper import IDriveConstraint
+        from compyct.testbenches.spar import IDriveXtorSParTB, VDriveXtorSParTB
         if isinstance(tb, (VDriveXtorSParTB, IDriveXtorSParTB)):
             # Y-parameters below assume port1=(g,s), port2=(d,s)
             assert tuple(tb.ports)==VDriveXtorSParTB.DEFAULT_PORTS, \
@@ -177,7 +178,8 @@ class TrivialXtor():
             T = tb.temp_C + 273.15
             freq=tb.freq_sweep.to_numpy()
             w=2*np.pi*freq
-            iscale = self.patch.param_schema.norm_width(self.patch) if tb.normalized_current else 1.0
+            iscale = self.patch.param_schema.norm_width(self.patch) \
+                if getattr(tb, 'normalized_current', False) else 1.0
             sdata={}
             for outer_val, inner_val in tb.sweep_plan.iter_values():
                 netvolts = {tb.sweep_plan.outer: outer_val, tb.sweep_plan.inner: inner_val, 'gnd': 0.0}
