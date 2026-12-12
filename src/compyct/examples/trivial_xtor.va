@@ -16,6 +16,7 @@
 module trivial_xtor(d,g,s,b);
     inout d,g,s,b;
     electrical d,g,s,b;
+    electrical gi;   // internal gate, behind rg
     electrical trap;
 
     `IPRco(  l,     5e-6,         "m",    1e-6,    inf,    "Channel length" )
@@ -29,25 +30,35 @@ module trivial_xtor(d,g,s,b);
     `MPRcz( gtrap,   0.02,         "",                     "Trap-induced VT shift factor" )
     `MPRco( fnscale, 1.0,    "A^2/Hz",       0,    inf,    "Flicker noise PSD @ 1Hz" )
     `MPRcz( cgd0,      0,         "F",                     "Constant gate-drain capacitance" )
+    `MPRcz( rg,        0,       "Ohm",                     "Gate resistance" )
 
     real vth, qg_oA, qg, qd, qs, beta, vu, v, rsb, rtrap, ctrap, vtshift;
 analog begin
 
+    // Gate resistance (with thermal noise) from the external to the internal gate;
+    // everything else attaches to the internal gate.  rg=0 collapses the two.
+    if (rg > 0) begin
+        I(g,gi) <+ V(g,gi)/rg;
+        I(g,gi) <+ white_noise(4*`P_K*$temperature/rg, "rg");
+    end else begin
+        V(g,gi) <+ 0;
+    end
+
     // Trapping dynamics:
-    // for freq<<1/ttrap V(trap)->V(d,g)
+    // for freq<<1/ttrap V(trap)->V(d,gi)
     // for freq>>1/ttrap V(trap)->0 (as 1/freq)
     // And traps shift threshold by V(trap)*gtrap
     rtrap=1;
     ctrap=ttrap/rtrap;
     I(trap) <+ ctrap*ddt(V(trap));
-    I(trap) <+ (V(trap)-V(d,g)) / rtrap;
+    I(trap) <+ (V(trap)-V(d,gi)) / rtrap;
     vtshift = V(trap) * gtrap;
 
     // Compute charge
     vth =`P_K * $temperature / `P_Q;
-    qg_oA = n*cg*vth*ln(1+exp((V(g,s)-vt0-vtshift)/(n*vth)));
+    qg_oA = n*cg*vth*ln(1+exp((V(gi,s)-vt0-vtshift)/(n*vth)));
     qg = w * l * qg_oA;
-    qd = cgd0 * V(g,d);
+    qd = cgd0 * V(gi,d);
     qs = qg;
 
     // Compute velocity
@@ -59,15 +70,15 @@ analog begin
     I(d,s) <+ w * qg_oA * v;
 
     // Compute capacitive effects
-    I(g,s) <+ ddt(qs);
-    I(g,d) <+ ddt(qd);
+    I(gi,s) <+ ddt(qs);
+    I(gi,d) <+ ddt(qd);
 
     // Tie the body to the source with 1ohm
     rsb = 1;
     V(s,b) <+ I(s,b)*rsb;
 
     // Add some flicker noise
-    I(d,s) <+ flicker_noise(fnscale*V(g,s),1.0,"flicker");
+    I(d,s) <+ flicker_noise(fnscale*V(gi,s),1.0,"flicker");
 
 end
 

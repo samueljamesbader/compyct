@@ -22,10 +22,20 @@ to check the testbenches against the analytical model in
 | `gtrap` | model | 0.02 | | Trap-induced threshold shift factor |
 | `fnscale` | model | 1.0 | A²/(Hz·V) | Flicker noise PSD at 1 Hz, per volt of $V_{GS}$ |
 | `cgd0` | model | 0 | F | Constant gate-drain capacitance |
+| `rg` | model | 0 | Ω | Gate resistance (thermal noise included) |
 
 The thermal voltage is $\phi_t = k_B T / q$.
 
 ## Large-signal equations
+
+### Gate resistance
+
+The gate resistance $r_g$ connects the external gate `g` to an internal gate
+`g'`, and everything else in the model (charges, current, traps) is attached
+to `g'`. With $r_g = 0$ the two nodes are collapsed. No DC current flows into
+the gate, so at DC $V_{G'} = V_G$, and $r_g$ only appears in the small-signal
+and noise equations. Below, $V_{GS}$ and $V_{DG}$ always mean the internal
+$V_{G'S}$ and $V_{DG'}$.
 
 ### Traps
 
@@ -92,18 +102,15 @@ $$C_{gs} = \frac{\partial Q_g}{\partial V_{GS}} = \frac{w l c_g}{1 + \exp\frac{V
 $$g_m = \frac{\partial I_D}{\partial V_{GS}} = \frac{C_{gs}}{l} v, \qquad
 g_{ds} = \frac{\partial I_D}{\partial V_{DS}} = w q_g'' \frac{\mu_0}{l} \left(1 + (v_u/v_s)^\beta\right)^{-1/\beta - 1} .$$
 
-With port 1 at gate-source and port 2 at drain-source, the Y-parameters are
+With port 1 at (internal) gate-source and port 2 at drain-source, the
+intrinsic Y-parameters are
 
 $$
 Y = \begin{pmatrix}
 j\omega C_{gg} & -j\omega C_{gd} \\
 g_m - j\omega C_{gd} & g_{ds} + j\omega C_{gd}
-\end{pmatrix},
+\end{pmatrix}.
 $$
-
-which `TrivialXtor.eval_testbench` converts to S-parameters for the
-S-parameter testbenches. These run at 100 MHz and above, where the traps are
-completely frozen.
 
 ### Moving traps
 
@@ -128,30 +135,52 @@ At DC ($H = 1$) the effective output conductance is $g_{ds} - g_{tr} g_m$,
 which can be small or even negative, so the trap strongly affects anything
 seen through $y_{22}$.
 
+### Gate resistance
+
+$r_g$ in series with port 1 turns the intrinsic $Y$ (either of the above)
+into the extrinsic
+
+$$
+Y^{ext} = \frac{1}{D} \begin{pmatrix}
+y_{11} & y_{12} \\
+y_{21} & y_{22} + r_g \Delta_Y
+\end{pmatrix},
+\qquad D = 1 + r_g y_{11}, \qquad \Delta_Y = y_{11} y_{22} - y_{12} y_{21} .
+$$
+
+(Eliminate the internal gate voltage $v_{g'} = v_g - r_g i_g$ from the
+intrinsic equations.) With $r_g = 0$, $Y^{ext} = Y$.
+
+`TrivialXtor.eval_testbench` converts the frozen-trap $Y^{ext}$ to
+S-parameters for the S-parameter testbenches. These run at 100 MHz and above,
+where the traps are completely frozen.
+
 ## Noise
 
-The only noise source is a flicker current noise from drain to source, with
-one-sided PSD
+There are two independent noise sources, both one-sided PSDs:
 
-$$S_{I_D}(f) = \frac{\text{fnscale} \cdot |V_{GS}|}{f} .$$
-
-(VACASK uses the absolute value of a noise source's power.)
+- a flicker current noise from drain to source,
+  $$S_{I_D}(f) = \frac{\text{fnscale} \cdot |V_{GS}|}{f} ,$$
+  (VACASK uses the absolute value of a noise source's power);
+- the thermal noise of the gate resistance, equivalent to a voltage in series
+  with the gate, $S_{V_g} = 4 k_B T r_g$ (at the device temperature).
 
 ### Flicker testbench
 
-The flicker testbenches (`compyct.testbenches.noise`) hold the gate with an
-ideal voltage source (port 1) and leave the drain open (port 2). The drain
-noise current then only sees $y_{22}$, and a gate voltage produces
-$v_d = -(y_{21}/y_{22}) v_g$. So:
+The flicker testbenches (`compyct.testbenches.noise`) hold the external gate
+with an ideal voltage source (port 1) and leave the drain open (port 2). The
+drain noise current then only sees $y^{ext}_{22}$. The gate resistance noise
+is in series with port 1's source, so, like a gate voltage, it produces
+$v_d = -(y^{ext}_{21}/y^{ext}_{22}) v_g$. So:
 
 $$
-S_{v,out} = \frac{S_{I_D}}{|y_{22}|^2}, \qquad
-G = \left|\frac{y_{21}}{y_{22}}\right|^2, \qquad
-S_{v,in} = \frac{S_{v,out}}{G} = \frac{S_{I_D}}{|y_{21}|^2},
+S_{v,out} = \frac{S_{I_D} + |y^{ext}_{21}|^2 S_{V_g}}{|y^{ext}_{22}|^2}, \qquad
+G = \left|\frac{y^{ext}_{21}}{y^{ext}_{22}}\right|^2, \qquad
+S_{v,in} = \frac{S_{v,out}}{G} = \frac{S_{I_D}\,|D|^2}{|y_{21}|^2} + 4 k_B T r_g ,
 $$
 
-using the moving-trap $y_{21}$ and $y_{22}$ above. Well above the trap corner
-(and with $C_{gd} = 0$) the gate-referred noise reduces to 
+using the moving-trap $Y$ above. Well above the trap corner (and with
+$C_{gd} = 0$ and $r_g = 0$) the gate-referred noise reduces to
 
 $$S_{v,in} = \frac{\text{fnscale} \cdot V_{GS}}{f \, g_m^2} .$$
 
@@ -164,8 +193,8 @@ $$S_{v,in} = \frac{\text{fnscale} \cdot V_{GS}}{f \, g_m^2} .$$
 | Testbench | Model used |
 |---|---|
 | `DCIdVg`, `DCIdVd` | $I_D$ with traps at DC |
-| `VDriveXtorSParTB`, `IDriveXtorSParTB` | frozen-trap Y-parameters, converted to S |
-| `XtorVDriveFlickerTB`, `XtorIDriveFlickerTB` | noise with moving-trap $y_{21}$, $y_{22}$ |
+| `VDriveXtorSParTB`, `IDriveXtorSParTB` | frozen-trap $Y^{ext}$, converted to S |
+| `XtorVDriveFlickerTB`, `XtorIDriveFlickerTB` | noise with moving-trap $Y^{ext}$ |
 
 The drain-current-driven testbenches solve for $V_{GS}$ with `VG_for_ID`.
 `tests/test_testbenches.py` compares each against simulation to within

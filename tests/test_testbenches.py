@@ -371,3 +371,65 @@ def test_flicker_result_roundtrip(tmp_path, txmod, dut):
     for bias in sim.data:
         for key in sim.data[bias]:
             np.testing.assert_array_equal(out.data[bias][key], sim.data[bias][key])
+
+
+RG = 1e4
+"""A gate resistance [Ohm] large enough to matter well beyond tolerance at the S-parameter
+frequencies (the gate is only ~2 fF): rg*w*Cgg ~ 1 at 10 GHz."""
+
+def test_spar_gate_resistance(txmod, dut, analytic):
+    """S-parameters with a gate resistance match the analytical extrinsic model, and differ
+    noticeably from those without."""
+    from compyct.examples.trivial_xtor_defs import TrivialXtor
+    tb = make_spar_tb()
+    sim = tb.run_isolated_sim(dut, txmod, override_mparams={'rg': RG})
+    assert_spar_match(sim, TrivialXtor(analytic.patch | {'rg': RG}).eval_testbench(tb))
+    # rg matters once the gate has capacitance, i.e. above threshold
+    sim_0 = tb.run_isolated_sim(dut, txmod)
+    for (vd, vg) in sim.data:
+        if vg < .75: continue
+        assert np.max(np.abs(sim.data[(vd, vg)]['S11'] - sim_0.data[(vd, vg)]['S11'])) > 5*RTOL, (vd, vg)
+
+
+def test_idrive_spar_gate_resistance(txmod, dut, analytic):
+    from compyct.examples.trivial_xtor_defs import TrivialXtor
+    tb = make_idrive_tb()
+    sim = tb.run_isolated_sim(dut, txmod, override_mparams={'rg': RG})
+    assert_spar_match(sim, TrivialXtor(analytic.patch | {'rg': RG}).eval_testbench(tb))
+
+
+def test_flicker_gate_resistance(txmod, dut, analytic):
+    """Low-frequency noise with a gate resistance matches the analytical model (where the
+    flicker noise dominates)."""
+    from compyct.examples.trivial_xtor_defs import TrivialXtor
+    tb = make_flicker_tb()
+    sim = tb.run_isolated_sim(dut, txmod, override_mparams={'rg': RG})
+    assert_flicker_match(sim, TrivialXtor(analytic.patch | {'rg': RG}).eval_testbench(tb))
+
+
+@pytest.mark.parametrize("temp_C", [27, 85])
+def test_gate_resistance_thermal_noise(txmod, dut, analytic, temp_C):
+    """With negligible flicker noise, at high frequency the gate-referred noise is the gate
+    resistance's thermal noise, 4kT*rg, plus the drain noise referred through the gain."""
+    from scipy.constants import Boltzmann as kb
+    from compyct.examples.trivial_xtor_defs import TrivialXtor
+    from compyct.testbenches.noise import XtorVDriveFlickerTB
+    patch = {'rg': RG, 'fnscale': 1e-30}
+    tb = XtorVDriveFlickerTB("Thermal", freq_sweep=[1e6, 1e8, 1e9, 1e10], temp_C=temp_C,
+                             sweep_plan=RectangularSweepPlan(slice(.5, 1, .5), [1], names=('gate', 'drain')))
+    sim = tb.run_isolated_sim(dut, txmod, override_mparams=patch)
+    assert_flicker_match(sim, TrivialXtor(analytic.patch | patch).eval_testbench(tb))
+    for s in sim.data.values():
+        np.testing.assert_allclose(s['Svin'][0], 4*kb*(temp_C + 273.15)*RG, rtol=RTOL)
+
+
+def test_gate_resistance_repeater_alter(txmod, dut, analytic):
+    """A nonzero rg can be altered through the repeater."""
+    from compyct.examples.trivial_xtor_defs import TrivialXtor
+    tb = make_spar_tb()
+    repeater = tb.get_repeater(dut, txmod, override_mparams={'rg': RG})
+    assert_spar_match(repeater.run_analyses(),
+                      TrivialXtor(analytic.patch | {'rg': RG}).eval_testbench(tb))
+    repeater.alter_addressed(rg=2*RG)
+    assert_spar_match(repeater.run_analyses(),
+                      TrivialXtor(analytic.patch | {'rg': 2*RG}).eval_testbench(tb))

@@ -173,40 +173,59 @@ class TrivialXtor():
             w=2*np.pi*freq
             sdata={}
             for bias, kw in self._biased_nport_points(tb):
-                cgg=self.Cgg(**kw)
-                gm=self.GM(**kw,traps_move=False)
-                gds=self.Gds(**kw,traps_move=False)
-                cgd=self.Cgd(**kw)
+                # High frequency: traps frozen (H=0)
+                y11, y12, y21, y22 = self.Y_ext(w, H=0, **kw)
                 r=sdata[bias]={}
                 r['S11'],r['S12'],r['S21'],r['S22'] = (np.asarray(s,dtype=complex) for s in
-                    y2s(y11=1j*w*cgg, y12=-1j*w*cgd, y21=gm-1j*w*cgd, y22=gds+1j*w*cgd, z0=tb.Z0))
+                    y2s(y11=y11, y12=y12, y21=y21, y22=y22, z0=tb.Z0))
             return tb.resultant(freq=freq, data=sdata, testbench=tb.registry_key(), name=tb.name, # type: ignore
                                 outer=tb.sweep_plan.outer, inner=tb.sweep_plan.inner,
                                 temp_C=float(tb.temp_C), Z0=float(tb.Z0))
         elif isinstance(tb, (XtorVDriveFlickerTB, XtorIDriveFlickerTB)):
-            # Gate RF-shorted by port 1's source, drain open: the drain current noise
-            # (flicker_noise(fnscale*VGS, 1)) sees only y22, and v_out = -(y21/y22) v_in.
-            # At these low frequencies the traps matter: V(trap) = H*V(d,g), H = 1/(1+jw*ttrap)
-            # (rtrap=1), shifting the threshold by gtrap*V(trap), i.e. id += -gm*gtrap*H*(vd-vg).
+            # External gate AC-shorted by port 1's source, drain open: the drain current noise
+            # (flicker_noise(fnscale*VGS, 1)) sees only y22, and the rg thermal noise, in series
+            # with port 1's source, sees the same transfer as the input, v_out = -(y21/y22) v_in.
+            # At these low frequencies the traps matter.
+            from scipy.constants import Boltzmann as kb
             freq=tb.freq_sweep.to_numpy()
             w=2*np.pi*freq
-            H = 1/(1+1j*w*self.patch.f['ttrap'])
-            gtrap = self.patch.f['gtrap']
             ndata={}
             for bias, kw in self._biased_nport_points(tb):
-                gm=self.GM(**kw,traps_move=False)
-                gds=self.Gds(**kw,traps_move=False)
-                cgd=self.Cgd(**kw)
-                y21 = gm*(1+gtrap*H) - 1j*w*cgd
-                y22 = gds - gm*gtrap*H + 1j*w*cgd
+                _, _, y21, y22 = self.Y_ext(w, H=self.H_trap(w), **kw)
                 sid = self.patch.f['fnscale']*np.abs(kw['VG']-kw['VS'])/freq
-                ndata[bias] = {'Svout': sid/np.abs(y22)**2, 'gain': np.abs(y21/y22)**2,
-                               'Svin': sid/np.abs(y21)**2}
+                svg = 4*kb*kw['T']*self.patch.f['rg']
+                svout = (sid + np.abs(y21)**2*svg)/np.abs(y22)**2
+                gain = np.abs(y21/y22)**2
+                ndata[bias] = {'Svout': svout, 'gain': gain, 'Svin': svout/gain}
             return tb.resultant(freq=freq, data=ndata, testbench=tb.registry_key(), name=tb.name, # type: ignore
                                 outer=tb.sweep_plan.outer, inner=tb.sweep_plan.inner,
                                 temp_C=float(tb.temp_C))
         else:
             raise NotImplementedError(f"Evaluation for testbench type {type(tb).__name__} is not implemented")
+
+    def H_trap(self, w: FltOrArr) -> FltOrArr:
+        """Small-signal transfer V(trap)/V(d,g') = 1/(1+jw*ttrap) (rtrap=1)."""
+        return 1/(1+1j*w*self.patch.f['ttrap'])
+
+    def Y_int(self, w: FltOrArr, H: FltOrArr, VD: float, VG: float, VS: float, VB: float, T: float):
+        """Intrinsic Y-parameters (y11, y12, y21, y22), ports (g',s), (d,s), at angular frequency
+        w, with trap transfer H (0 for frozen traps, see H_trap).  The trap shifts the threshold
+        by gtrap*H*(vd-vg'), and dID/dVT = -gm, dQg/dVT = -Cgs."""
+        kw = dict(VD=VD, VG=VG, VS=VS, VB=VB, T=T)
+        gtrap = self.patch.f['gtrap']
+        cgs = self.Cgs(**kw)
+        cgd = self.Cgd(**kw)
+        gm = self.GM(**kw, traps_move=False)
+        gds = self.Gds(**kw, traps_move=False)
+        return (1j*w*(cgs*(1+gtrap*H) + cgd), -1j*w*(cgd + cgs*gtrap*H),
+                gm*(1+gtrap*H) - 1j*w*cgd, gds - gm*gtrap*H + 1j*w*cgd)
+
+    def Y_ext(self, w: FltOrArr, H: FltOrArr, **kw):
+        """Extrinsic Y-parameters, ports (g,s), (d,s): Y_int with rg in series with the gate."""
+        y11, y12, y21, y22 = self.Y_int(w, H, **kw)
+        rg = self.patch.f['rg']
+        D = 1 + rg*y11
+        return y11/D, y12/D, y21/D, (y22 + rg*(y11*y22 - y12*y21))/D
 
     def _biased_nport_points(self, tb):
         """For a BiasedNPortMixin testbench with ports (g,s), (d,s): yields, for each bias point,
