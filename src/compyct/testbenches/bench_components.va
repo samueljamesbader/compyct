@@ -220,3 +220,34 @@ module idrive_vbiaser(vp, vn, cp, cn);
         V(vp, vn) <+ vmid + vhalf*tanh(vbl/vhalf);
     end
 endmodule
+
+// Switchable, noiseless series impedance.
+//
+// mode = 0 (default): r in series with l between p and n (r = l = 0: a short)
+// mode = 1:           open
+//
+// The branch current is an internal unknown in every mode, so switching modes
+// (or setting r or l to 0) never collapses a node, and an operating point
+// stored in one configuration fits the others, as with bias_tee3.
+module source_impedance(p, n);
+    inout p, n;
+    electrical p, n;
+    electrical ib;   // V = current through the element, p -> n [A, numerically]
+
+    (*type="instance", desc="Series resistance [Ohm]"*)
+    parameter real r = 0 from [0:inf);
+    (*type="instance", desc="Series inductance [H]"*)
+    parameter real l = 0 from [0:inf);
+    (*type="instance", desc="0: series r + l, 1: open"*)
+    parameter integer mode = 0 from [0:1];
+
+    real m;
+
+    analog begin
+        m = mode;
+        I(p, n)  <+ V(ib);
+        // ib's row enforces V(p,n) = r*i + l*di/dt (mode 0) or i = 0 (mode 1)
+        I(ib)    <+ (1 - m)*(V(p, n) - r*V(ib)) + m*V(ib);
+        I(ib)    <+ -(1 - m)*ddt(l*V(ib));
+    end
+endmodule

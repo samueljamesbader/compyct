@@ -19,6 +19,7 @@ environment and building these docs.
 
 concepts
 bench_components
+noise_math
 trivial_xtor
 developers
 API Reference <api/compyct>

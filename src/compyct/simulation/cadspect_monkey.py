@@ -16,6 +16,7 @@ import tempfile
 
 from InSpice.Spice.Simulation import Simulation
 from InSpice.Spice.Simulator import Simulator
+import compyct.simulation.spectre_format_monkey  # noqa: F401 -- before importing format_spectre_value
 from InSpice.Spice.Spectre import SpectreContext, format_spectre_value, DEFAULT_MODELS
 from InSpice.Spice.AnalysisParameters import (
     OperatingPointAnalysisParameters, DCAnalysisParameters,

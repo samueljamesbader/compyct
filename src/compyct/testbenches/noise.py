@@ -28,13 +28,13 @@ class FlickerResult(Result, kw_only=True):
     temp_C: float
 
 
-class FlickerTB(TestBench[FlickerResult],BiasedNPortMixin):
-    """Small-signal noise of a biased two-port.
+class OpenOutputNoiseTB[R: Result](TestBench[R],BiasedNPortMixin):
+    """Base for small-signal noise testbenches of a biased two-port whose output, port 2, is
+    left open: its voltage noise is the output of the noise analyses.
 
-    Port 1 is driven by an ideal voltage source (RF-shorting it, and the input reference for the
-    gain); port 2 is left open, and its voltage noise is the output.  Since port 2 is open, any bias
-    on its terminals must come through a bias tee (i.e. not share its net), otherwise the bias
-    source shorts the output and the noise is zero.
+    Since port 2 is open, any bias on its terminals must come through a bias tee (i.e. not share
+    its net), otherwise the bias source shorts the output and the noise is zero.  Subclasses
+    provide the port 1 network (``_port1_func``), the analyses and the result processing.
     """
     def __init__(self, name:str, freq_sweep: Sweep1DLike,
                     ports: tuple[tuple[str,str], tuple[str,str]],
@@ -56,14 +56,18 @@ class FlickerTB(TestBench[FlickerResult],BiasedNPortMixin):
     def _freqs(self) -> NDArrayFloat:
         return self.freq_sweep.to_numpy()
 
+    def _port1_func(self, circuit: Circuit, portp: str, portm: str):
+        raise NotImplementedError
+
     def port_func(self, circuit:Circuit, portno: int, portp: str, portm: str):
         if portno == 1:
-            circuit.V('port1', portp, portm, 0)
+            self._port1_func(circuit, portp, portm)
         else:
             # Left open: its voltage is the noise output
             self._output_nets = (portp, portm)
 
-    def analysis_func(self, simulation: Simulation, bias_ind: int, nodeset: str, opsolve: int):
+    def _output_nodes(self, simulation: Simulation) -> tuple[str, str|None]:
+        """The noise output node pair, as (node, reference node or None for ground)."""
         # A net merged into ground (gnd_at) no longer exists by name
         node_names = set(simulation.circuit.node_names)
         outp, outm = (n if n in node_names else None for n in self._output_nets)
@@ -71,8 +75,10 @@ class FlickerTB(TestBench[FlickerResult],BiasedNPortMixin):
             outp, outm = outm, None
         if outp is None:
             raise ValueError(f"{self.name}: both terminals of port 2 are grounded")
-        simulation.noise(outp, outm, 'Vport1', frequencies=self._freqs, run=False,
-                         analysis_name=f'noise{bias_ind}', nodeset=nodeset, opsolve=opsolve)
+        return outp, outm
+
+    def analysis_func(self, simulation: Simulation, bias_ind: int, nodeset: str, opsolve: int):
+        raise NotImplementedError
 
     def get_simulation(self, dut: DUT, model: Model, override_mparams: dict[str,str]={})\
             -> tuple[Simulation, AlterableStructure]:
@@ -81,6 +87,21 @@ class FlickerTB(TestBench[FlickerResult],BiasedNPortMixin):
             = self._netlisting_helper(dut, model,override_mparams=override_mparams)
         simulation=self._simulation_helper(circuit,tees,servos,sweep_targets,self.analysis_func)
         return simulation, alts
+
+
+class FlickerTB(OpenOutputNoiseTB[FlickerResult]):
+    """Small-signal noise of a biased two-port.
+
+    Port 1 is driven by an ideal voltage source (AC-shorting it, and the input reference for the
+    gain); port 2 is left open, and its voltage noise is the output.  See
+    :class:`OpenOutputNoiseTB` for the bias of port 2.
+    """
+    def _port1_func(self, circuit: Circuit, portp: str, portm: str):
+        circuit.V('port1', portp, portm, 0)
+
+    def analysis_func(self, simulation: Simulation, bias_ind: int, nodeset: str, opsolve: int):
+        simulation.noise(*self._output_nodes(simulation), 'Vport1', frequencies=self._freqs,
+                         run=False, analysis_name=f'noise{bias_ind}', nodeset=nodeset, opsolve=opsolve)
 
     resultant: ClassVar[type[FlickerResult]] = FlickerResult
     def process_raw_simulation_result(self, raw_result: RawResult, dut: DUT) -> FlickerResult:
@@ -148,6 +169,164 @@ class XtorIDriveFlickerTB(XtorIDriveScaleMixin, FlickerTB):
         self.normalized_current=normalized_current
         super().__init__(name=name, freq_sweep=freq_sweep, bias_sweep_plan=sweep_plan,
                          ports=ports, biases=biases, temp_C=temp_C, gnd_at=gnd_at)
+
+
+class NoiseFigureResult(Result, kw_only=True):
+    freq: NDArrayFloat
+    """Frequencies [Hz], shared by all bias points."""
+    data: dict[tuple[float,float], dict[str, NDArrayFloat]]
+    """``{(outer_val, inner_val): {'NFmin': ..., 'Rn': ..., 'Gopt': ..., 'Bopt': ..., 'N': ...}}``,
+    each array indexed by frequency: the minimum noise figure [dB], noise resistance [Ohm],
+    optimum source conductance and susceptance [S], and Lange's invariant Rn*Gopt."""
+    name: str
+    outer: str|None
+    inner: str|None
+    temp_C: float
+
+
+class NoiseFigureTB(OpenOutputNoiseTB[NoiseFigureResult]):
+    """Noise parameters of a biased two-port, with port 1 as the input and port 2 as the output.
+
+    VACASK's noise analysis gives only the output noise and the gain from one source, so port 1
+    has a voltage source behind a switchable noiseless impedance, plus a current source; the
+    testbench switches between source impedances 0, infinity, Z0 and jZ0 (with the inductance set
+    per frequency), and computes the noise parameters from the four source-referred noise PSDs.
+    A fifth run, at Z0 + jZ0, checks the extraction.  See docs/source/noise_math.md.
+
+    Port 2 is left open; see :class:`OpenOutputNoiseTB` for its bias.
+    """
+    CHECK_RTOL: ClassVar[float] = 1e-6
+    """Relative tolerance of the Z0 + jZ0 check; past it, processing the result warns."""
+
+    def __init__(self, name:str, freq_sweep: Sweep1DLike,
+                    ports: tuple[tuple[str,str], tuple[str,str]],
+                    biases: Mapping[str, str|float|IDriveConstraint],
+                    bias_sweep_plan: SweepPlan = ZeroSweepPlan(), gnd_at:str|None = 'port1m',
+                    temp_C: float = DEFAULT_TEMP_C, Z0: float = 50.0,
+                    embedding: Embedding = NilEmbedding()):
+        """
+        Args:
+            Z0: The resistance and reactance of the source impedances used for the extraction
+                [Ohm].  Any value gives the same noise parameters; values near the two-port's
+                noise impedance condition the extraction best.
+        """
+        super().__init__(name=name, freq_sweep=freq_sweep, ports=ports, biases=biases,
+                         bias_sweep_plan=bias_sweep_plan, gnd_at=gnd_at, temp_C=temp_C,
+                         embedding=embedding)
+        self.Z0 = Z0
+
+    @cached_property
+    def _r(self) -> float:
+        """The source resistance, as written into the netlist (alters keep 6 digits)."""
+        from InSpice.Spice.Spectre import format_spectre_value
+        return float(format_spectre_value(self.Z0))
+
+    @cached_property
+    def _ls(self) -> list[float]:
+        """Per-frequency source inductances for reactance Z0, as written into the netlist."""
+        import numpy as np
+        from InSpice.Spice.Spectre import format_spectre_value
+        return [float(format_spectre_value(self.Z0/(2*np.pi*f))) for f in self._freqs]
+
+    def _port1_func(self, circuit: Circuit, portp: str, portm: str):
+        from compyct.testbenches.bench_components import get_source_impedance_model
+        circuit.V('port1', 'port1l', portm, 0)
+        get_source_impedance_model().add_to_circuit(circuit=circuit, name='zport1', iparams={},
+                                                    netmap={'p': 'port1l', 'n': portp})
+        circuit.I('port1', portm, portp, 0)
+
+    def analysis_func(self, simulation: Simulation, bias_ind: int, nodeset: str, opsolve: int):
+        out = self._output_nodes(simulation)
+        kw = dict(run=False, nodeset=nodeset, opsolve=opsolve)
+        b = bias_ind
+        simulation.alter_instance('zport1', mode=0, r=0, l=0)
+        simulation.noise(*out, 'Vport1', frequencies=self._freqs, analysis_name=f'nf{b}_short', **kw)
+        simulation.alter_instance('zport1', mode=1)
+        simulation.noise(*out, 'Iport1', frequencies=self._freqs, analysis_name=f'nf{b}_open', **kw)
+        simulation.alter_instance('zport1', mode=0, r=self._r)
+        simulation.noise(*out, 'Vport1', frequencies=self._freqs, analysis_name=f'nf{b}_r', **kw)
+        for k, (f, l) in enumerate(zip(self._freqs, self._ls)):
+            simulation.alter_instance('zport1', r=0, l=l)
+            simulation.noise(*out, 'Vport1', frequencies=[f], analysis_name=f'nf{b}_x{k}', **kw)
+            simulation.alter_instance('zport1', r=self._r)
+            simulation.noise(*out, 'Vport1', frequencies=[f], analysis_name=f'nf{b}_rx{k}', **kw)
+        # Back to a short, so every operating point (and any rerun) starts the same way
+        simulation.alter_instance('zport1', r=0, l=0)
+
+    resultant: ClassVar[type[NoiseFigureResult]] = NoiseFigureResult
+    def process_raw_simulation_result(self, raw_result: RawResult, dut: DUT) -> NoiseFigureResult:
+        import warnings
+        import numpy as np
+        from compyct.simulation.spar_monkey import VacaskNoiseAnalysis
+        from compyct.util.noise_util import (abcd_noise_from_source_impedances,
+                                             noise_params_from_abcd_noise, source_referred_psd)
+        def referred(name: str) -> NDArrayFloat:
+            analysis = raw_result[name]
+            assert isinstance(analysis, VacaskNoiseAnalysis)
+            return np.asarray(analysis.onoise, dtype=np.float64)/np.asarray(analysis.gain, dtype=np.float64)
+        freq = self._freqs
+        x = 2*np.pi*freq*np.asarray(self._ls)
+        data = {}
+        for b, (outer_val, inner_val) in enumerate(self._iter_bias_values()):
+            freq = np.asarray(raw_result[f'nf{b}_short'].frequency, dtype=np.float64) # type: ignore
+            S_x = np.concatenate([referred(f'nf{b}_x{k}') for k in range(len(x))])
+            S_rx = np.concatenate([referred(f'nf{b}_rx{k}') for k in range(len(x))])
+            Sv, Si, C = abcd_noise_from_source_impedances(
+                referred(f'nf{b}_short'), referred(f'nf{b}_open'), referred(f'nf{b}_r'), self._r, S_x, x)
+            err = np.max(np.abs(source_referred_psd(Sv, Si, C, self._r + 1j*x)/S_rx - 1))
+            if not err <= self.CHECK_RTOL:
+                warnings.warn(f"{self.name}: noise parameters at bias {(outer_val, inner_val)} fail "
+                              f"the Z0+jZ0 check, relative error {err:.3g}")
+            # float(): numpy scalars aren't serializable
+            data[(float(outer_val), float(inner_val))] = noise_params_from_abcd_noise(Sv, Si, C)
+        return self.resultant(freq=freq, data=data, testbench=self.registry_key(), name=self.name,
+                              outer=self.sweep_plan.outer, inner=self.sweep_plan.inner,
+                              temp_C=float(self.temp_C))
+
+
+class XtorVDriveNoiseFigureTB(NoiseFigureTB):
+    """Noise parameters of a transistor biased at given gate and drain voltages (sweeps 'gate',
+    'drain'), with the gate as input and the drain as output."""
+    DEFAULT_PORTS = (('g','s'), ('d','s'))
+    DEFAULT_BIASES = {'g':'gate', 'd':'drain', 's':'gnd', 'b':'gnd'}
+    DEFAULT_GND = 's'
+    def __init__(self, name:str, freq_sweep: Sweep1DLike,
+                    ports: tuple[tuple[str,str], tuple[str,str]]=DEFAULT_PORTS,
+                    biases: Mapping[str, str|float]=DEFAULT_BIASES,gnd_at: str = DEFAULT_GND,
+                    sweep_plan: SweepPlan = ZeroSweepPlan(),
+                    temp_C: float = DEFAULT_TEMP_C, Z0: float = 50.0):
+        if any(k not in biases.values() for k in ('gate', 'drain')):
+            raise ValueError("Biases must include 'gate' and 'drain'")
+        super().__init__(name=name,freq_sweep=freq_sweep,bias_sweep_plan=sweep_plan,
+                         ports=ports,biases=biases,temp_C=temp_C,gnd_at=gnd_at,Z0=Z0)
+
+
+class XtorIDriveNoiseFigureTB(XtorIDriveScaleMixin, NoiseFigureTB):
+    """Noise parameters of a transistor biased at a given drain current and drain voltage.
+
+    As :class:`XtorVDriveNoiseFigureTB`, but the gate voltage is solved for (within
+    ``vg_bounds``) so the drain carries the drain current, as in
+    :class:`~compyct.testbenches.spar.IDriveXtorSParTB`.  Sweep names are 'drain_current' and
+    'drain' (voltage).
+    """
+    DEFAULT_PORTS = (('g','s'), ('d','s'))
+    DEFAULT_GND = 's'
+    def __init__(self, name:str, freq_sweep: Sweep1DLike, vg_bounds: tuple[float, float],
+                    ports: tuple[tuple[str,str], tuple[str,str]]=DEFAULT_PORTS,
+                    gnd_at: str = DEFAULT_GND, sweep_plan: SweepPlan = ZeroSweepPlan(),
+                    normalized_current: bool = False,
+                    temp_C: float = DEFAULT_TEMP_C, Z0: float = 50.0):
+        """
+        Args:
+            vg_bounds: (min, max) gate-source voltage [V].  If the drain current is not reachable
+                within these, the operating point fails.
+            normalized_current: If True, drain currents are per normalized width [A/m].
+        """
+        biases = {'g': IDriveConstraint(*vg_bounds, d='drain_current'), 'd': 'drain',
+                  's': 'gnd', 'b': 'gnd'}
+        self.normalized_current=normalized_current
+        super().__init__(name=name, freq_sweep=freq_sweep, bias_sweep_plan=sweep_plan,
+                         ports=ports, biases=biases, temp_C=temp_C, gnd_at=gnd_at, Z0=Z0)
 
 if __name__ == "__main__":
     import dotenv

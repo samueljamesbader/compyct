@@ -465,3 +465,145 @@ def test_repeater_alter_before_first_run(txmod, dut, analytic, temp_C):
     repeater.alter_addressed(vt0=.3, l=3e-6)
     altered = TrivialXtor(analytic.patch | {'vt0': .3, 'l': 3e-6})
     assert_results_match(repeater.run_analyses(), altered.eval_testbench(tb), dut.norm_width())
+
+
+NF_FREQS = [1e6, 1e8, 1e9, 1e10]
+NF_PLAN = RectangularSweepPlan(slice(.5, 1, .5), [.5, 1], names=('gate', 'drain'))
+NF_PATCH = {'rg': 1e4, 'fnscale': 1e-16}
+"""Comparable rg thermal and drain flicker noise over NF_FREQS, so neither dominates.  With
+either alone the noise parameters are degenerate (Gopt -> 0, see docs/source/noise_math.md)."""
+
+def make_nf_tb(plan: SweepPlan = NF_PLAN, **kwargs):
+    from compyct.testbenches.noise import XtorVDriveNoiseFigureTB
+    return XtorVDriveNoiseFigureTB("NF", freq_sweep=NF_FREQS, sweep_plan=plan, **kwargs)
+
+def run_checked(run):
+    """Run a simulation, failing on any warning (e.g. a failed Z0+jZ0 extraction check)."""
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        return run()
+
+def assert_nf_match(sim, ana, atol: dict[str, float] = {}):
+    """Simulated and analytical noise parameters agree, to within simulator tolerances."""
+    from compyct.testbenches.noise import NoiseFigureResult
+    assert type(sim) is type(ana) is NoiseFigureResult
+    for field in ('testbench', 'name', 'inner', 'outer', 'temp_C'):
+        assert getattr(sim, field) == getattr(ana, field), field
+    np.testing.assert_allclose(sim.freq, ana.freq)
+    assert sim.data.keys() == ana.data.keys()
+    for bias in sim.data:
+        s, a = sim.data[bias], ana.data[bias]
+        assert s.keys() == a.keys() == {'NFmin', 'Rn', 'Gopt', 'Bopt', 'N'}
+        for key in s:
+            np.testing.assert_allclose(s[key], a[key], rtol=RTOL, atol=atol.get(key, 0),
+                                       err_msg=f"{bias}, {key}")
+
+
+def test_nf_analytic_noise_params(analytic):
+    """The analytical noise parameters reproduce the noise factor computed directly from the
+    circuit (no simulation): the source (at T0) drives the internal gate through Zs + rg, the
+    drain is open, and the noise is rg's thermal noise plus the drain current noise."""
+    from scipy.constants import Boltzmann as kb
+    from compyct.examples.trivial_xtor_defs import TrivialXtor
+    from compyct.util.noise_util import T0, noise_params_from_abcd_noise
+    ana = TrivialXtor(analytic.patch | NF_PATCH)
+    kw = dict(VD=1.0, VG=.75, VS=0, VB=0, T=300.0)
+    w = 2*np.pi*np.array(NF_FREQS)
+    y11, y12, y21, y22 = ana.Y_int(w, H=ana.H_trap(w), **kw)
+    rg = ana.patch.f['rg']
+    sid = ana.patch.f['fnscale']*kw['VG']/(w/(2*np.pi))
+    p = noise_params_from_abcd_noise(*ana.abcd_noise(w, **kw))
+    Yopt = p['Gopt'] + 1j*p['Bopt']
+
+    def F(Ys):
+        """Noise factor with source admittance Ys, from the circuit equations
+        (vs - v1)/(1/Ys + rg) = y11 v1 + y12 v2 and 0 = y21 v1 + y22 v2 + i_d."""
+        Yt = 1/(1/Ys + rg)
+        det = (y11 + Yt)*y22 - y12*y21
+        v2_per_vs = -y21*Yt/det          # also the transfer of rg's noise, in series with vs
+        v2_per_id = -(y11 + Yt)/det
+        noise = np.abs(v2_per_vs)**2*4*kb*kw['T']*rg + np.abs(v2_per_id)**2*sid
+        return 1 + noise/(np.abs(v2_per_vs)**2*4*kb*T0*np.real(1/Ys))
+
+    np.testing.assert_allclose(10*np.log10(F(Yopt)), p['NFmin'], rtol=1e-9)
+    G, B = p['Gopt'], p['Bopt']
+    for Ys in (1/50, 1/50 + 1j/50, 1.3*G + 1j*B, .7*G + 1j*(B + G)):
+        np.testing.assert_allclose(F(Ys), 10**(p['NFmin']/10) + p['Rn']/np.real(Ys)*np.abs(Ys - Yopt)**2,
+                                   rtol=1e-9)
+        assert np.all(F(Ys) > 10**(p['NFmin']/10))
+
+
+def test_nf_matches_analytic(txmod, dut, analytic):
+    """Noise parameters over a grid of (VG, VD) match the analytical model."""
+    from compyct.examples.trivial_xtor_defs import TrivialXtor
+    tb = make_nf_tb()
+    sim = run_checked(lambda: tb.run_isolated_sim(dut, txmod, override_mparams=NF_PATCH))
+    assert_nf_match(sim, TrivialXtor(analytic.patch | NF_PATCH).eval_testbench(tb))
+
+
+def test_nf_independent_of_Z0(txmod, dut):
+    """The extraction's source impedances don't affect the noise parameters."""
+    sims = [run_checked(lambda: make_nf_tb(Z0=Z0).run_isolated_sim(dut, txmod, override_mparams=NF_PATCH))
+            for Z0 in (50., 3e3)]
+    for bias in sims[0].data:
+        for key in sims[0].data[bias]:
+            np.testing.assert_allclose(sims[1].data[bias][key], sims[0].data[bias][key],
+                                       rtol=1e-6, err_msg=f"{bias}, {key}")
+
+
+def test_nf_repeater_alter(txmod, dut, analytic):
+    """Altering parameters through the repeater, and rerunning, matches the analytical model."""
+    from compyct.examples.trivial_xtor_defs import TrivialXtor
+    tb = make_nf_tb()
+    repeater = tb.get_repeater(dut, txmod, override_mparams=NF_PATCH)
+    assert_nf_match(run_checked(repeater.run_analyses),
+                    TrivialXtor(analytic.patch | NF_PATCH).eval_testbench(tb))
+    repeater.alter_addressed(rg=3e3, l=3e-6)
+    altered = TrivialXtor(analytic.patch | NF_PATCH | {'rg': 3e3, 'l': 3e-6})
+    assert_nf_match(run_checked(repeater.run_analyses), altered.eval_testbench(tb))
+
+
+def test_idrive_nf_matches_analytic(txmod, dut, analytic):
+    """Noise parameters biased at a drain current match the analytical model, which solves for VG."""
+    from compyct.examples.trivial_xtor_defs import TrivialXtor
+    from compyct.testbenches.noise import XtorIDriveNoiseFigureTB
+    tb = XtorIDriveNoiseFigureTB("NFI", freq_sweep=NF_FREQS, vg_bounds=VG_BOUNDS, sweep_plan=IDRIVE_PLAN)
+    sim = run_checked(lambda: tb.run_isolated_sim(dut, txmod, override_mparams=NF_PATCH))
+    assert_nf_match(sim, TrivialXtor(analytic.patch | NF_PATCH).eval_testbench(tb))
+
+
+@pytest.mark.parametrize("A", [1.5, 2.0, 10.0])
+def test_nf_attenuator(A):
+    """A matched resistive T-pad at T0 has Fmin = its power loss A^2 at Yopt = 1/Z0 (it is a
+    passive network at T0, so F = 1/available gain), and, from its shorted-input noise,
+    Rn = R1 + R1^2/RG + R1 (1 + R1/RG)^2, with R1 the arm and RG the leg resistance."""
+    from compyct.examples.lumped_examples import tpad_resistor_attenuator
+    from compyct.testbenches.noise import NoiseFigureTB
+    from compyct.util.noise_util import T0
+    Z0 = 50.0
+    tb = NoiseFigureTB("NFatt", freq_sweep=[1e6, 1e9, 1e11], ports=(('s1', 'g'), ('s2', 'g')),
+                       biases={}, temp_C=T0 - 273.15)
+    sim = run_checked(lambda: tb.run_isolated_sim(tpad_resistor_attenuator.get_dut({'A': A, 'Z0': Z0}),
+                                                  tpad_resistor_attenuator))
+    R1, RG = Z0*(A - 1)/(A + 1), Z0*2*A/((A + 1)*(A - 1))
+    Rn = R1 + R1**2/RG + R1*(1 + R1/RG)**2
+    (s,) = sim.data.values()
+    np.testing.assert_allclose(s['NFmin'], 10*np.log10(A**2), rtol=RTOL)
+    np.testing.assert_allclose(s['Gopt'], 1/Z0, rtol=RTOL)
+    np.testing.assert_allclose(s['Bopt'], 0, atol=RTOL/Z0)
+    np.testing.assert_allclose(s['Rn'], Rn, rtol=RTOL)
+    np.testing.assert_allclose(s['N'], Rn/Z0, rtol=RTOL)
+
+
+def test_nf_result_roundtrip(tmp_path, txmod, dut):
+    sim = run_checked(lambda: make_nf_tb().run_isolated_sim(dut, txmod, override_mparams=NF_PATCH))
+    path = tmp_path / "nf.msgpack"
+    sim.save(path)
+    out = Result.load(path)
+    assert type(out) is type(sim)
+    np.testing.assert_array_equal(out.freq, sim.freq)
+    assert out.data.keys() == sim.data.keys()
+    for bias in sim.data:
+        for key in sim.data[bias]:
+            np.testing.assert_array_equal(out.data[bias][key], sim.data[bias][key])

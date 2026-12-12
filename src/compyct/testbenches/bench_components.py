@@ -38,6 +38,23 @@ def get_idrive_vbiaser_model() -> VaModel:
             _idrive_vbiaser_model = VaModel.from_va_file(vapath=vapath, module_name="idrive_vbiaser")
     return _idrive_vbiaser_model
 
+_source_impedance_model: VaModel | None = None
+def get_source_impedance_model() -> VaModel:
+    """Return a singleton switchable noiseless series impedance model `source_impedance` from
+    bench_components.va.
+
+    Ports are (p, n). Instance parameters r [Ohm], l [H] and mode: mode=0 is r in series with l
+    (r = l = 0 is a short), mode=1 is an open.
+
+    See docs/source/bench_components.md.
+    """
+    global _source_impedance_model
+    if _source_impedance_model is None:
+        from importlib import resources
+        with resources.as_file(resources.files("compyct.testbenches")/"bench_components.va") as vapath:
+            _source_impedance_model = VaModel.from_va_file(vapath=vapath, module_name="source_impedance")
+    return _source_impedance_model
+
 if __name__ == "__main__":
     import dotenv
     dotenv.load_dotenv()

@@ -168,6 +168,7 @@ class TrivialXtor():
                                 temp_C=float(tb.temp_C))
         from compyct.testbenches.spar import IDriveXtorSParTB, VDriveXtorSParTB
         from compyct.testbenches.noise import XtorIDriveFlickerTB, XtorVDriveFlickerTB
+        from compyct.testbenches.noise import XtorIDriveNoiseFigureTB, XtorVDriveNoiseFigureTB
         if isinstance(tb, (VDriveXtorSParTB, IDriveXtorSParTB)):
             freq=tb.freq_sweep.to_numpy()
             w=2*np.pi*freq
@@ -200,6 +201,15 @@ class TrivialXtor():
             return tb.resultant(freq=freq, data=ndata, testbench=tb.registry_key(), name=tb.name, # type: ignore
                                 outer=tb.sweep_plan.outer, inner=tb.sweep_plan.inner,
                                 temp_C=float(tb.temp_C))
+        elif isinstance(tb, (XtorVDriveNoiseFigureTB, XtorIDriveNoiseFigureTB)):
+            from compyct.util.noise_util import noise_params_from_abcd_noise
+            freq=tb.freq_sweep.to_numpy()
+            w=2*np.pi*freq
+            ndata={bias: noise_params_from_abcd_noise(*self.abcd_noise(w, **kw))
+                   for bias, kw in self._biased_nport_points(tb)}
+            return tb.resultant(freq=freq, data=ndata, testbench=tb.registry_key(), name=tb.name, # type: ignore
+                                outer=tb.sweep_plan.outer, inner=tb.sweep_plan.inner,
+                                temp_C=float(tb.temp_C))
         else:
             raise NotImplementedError(f"Evaluation for testbench type {type(tb).__name__} is not implemented")
 
@@ -219,6 +229,24 @@ class TrivialXtor():
         gds = self.Gds(**kw, traps_move=False)
         return (1j*w*(cgs*(1+gtrap*H) + cgd), -1j*w*(cgd + cgs*gtrap*H),
                 gm*(1+gtrap*H) - 1j*w*cgd, gds - gm*gtrap*H + 1j*w*cgd)
+
+    def abcd_noise(self, w: FltOrArr, **kw):
+        """ABCD noise correlations ``(Sv, Si, C)`` (see docs/source/noise_math.md), ports (g,s),
+        (d,s), at angular frequency w, with the traps moving.
+
+        Referred to the intrinsic input, the drain current noise i_d is ``e' = i_d/y21`` (the
+        input voltage that would produce it) and ``i' = y11 e'`` (the input current that would);
+        the rg thermal noise e_rg and rg itself are in series ahead of that, so
+        ``e = e_rg + e' + rg i'`` and ``i = i'``, with Y the intrinsic Y-parameters."""
+        from scipy.constants import Boltzmann as kb
+        y11, _, y21, _ = self.Y_int(w, H=self.H_trap(w), **kw)
+        rg = self.patch.f['rg']
+        sid = self.patch.f['fnscale']*np.abs(kw['VG']-kw['VS'])/(w/(2*np.pi))
+        se = sid/np.abs(y21)**2
+        Sv = 4*kb*kw['T']*rg + np.abs(1 + rg*y11)**2*se
+        Si = np.abs(y11)**2*se
+        C = (1 + rg*y11)*np.conj(y11)*se
+        return Sv, Si, C
 
     def Y_ext(self, w: FltOrArr, H: FltOrArr, **kw):
         """Extrinsic Y-parameters, ports (g,s), (d,s): Y_int with rg in series with the gate."""

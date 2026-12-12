@@ -34,6 +34,7 @@ from InSpice.Spice import Simulation as _simulation_module
 from InSpice.Spice.AnalysisParameters import (AnalysisParameters, NoiseAnalysisParameters,
                                               OperatingPointAnalysisParameters)
 from InSpice.Spice.Simulation import Simulation
+import compyct.simulation.spectre_format_monkey  # noqa: F401 -- before importing format_spectre_value
 from InSpice.Spice.Spectre import format_spectre_value
 from InSpice.Spice.Vacask.RawFile import VacaskRawFile
 from InSpice.Spice.Vacask.Simulation import VacaskSimulation
