@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from compyct.util.rf_util import y2s
 import numpy as np
@@ -23,6 +23,7 @@ def get_trivial_xtor_model() -> XtorVaModel:
 
 type TrapState = dict[str,float]|None
 type FltOrArr = float|np.ndarray
+type CmplxOrArr = complex|np.ndarray
 
 class TrivialXtor():
     """Analytical model of trivial_xtor.va, for validating testbenches against simulation.
@@ -213,15 +214,15 @@ class TrivialXtor():
         else:
             raise NotImplementedError(f"Evaluation for testbench type {type(tb).__name__} is not implemented")
 
-    def H_trap(self, w: FltOrArr) -> FltOrArr:
+    def H_trap(self, w: FltOrArr) -> CmplxOrArr:
         """Small-signal transfer V(trap)/V(d,g') = 1/(1+jw*ttrap) (rtrap=1)."""
         return 1/(1+1j*w*self.patch.f['ttrap'])
 
-    def Y_int(self, w: FltOrArr, H: FltOrArr, VD: float, VG: float, VS: float, VB: float, T: float):
+    def Y_int(self, w: FltOrArr, H: CmplxOrArr, VD: float, VG: float, VS: float, VB: float, T: float):
         """Intrinsic Y-parameters (y11, y12, y21, y22), ports (g',s), (d,s), at angular frequency
         w, with trap transfer H (0 for frozen traps, see H_trap).  The trap shifts the threshold
         by gtrap*H*(vd-vg'), and dID/dVT = -gm, dQg/dVT = -Cgs."""
-        kw = dict(VD=VD, VG=VG, VS=VS, VB=VB, T=T)
+        kw: dict[str,Any] = dict(VD=VD, VG=VG, VS=VS, VB=VB, T=T)
         gtrap = self.patch.f['gtrap']
         cgs = self.Cgs(**kw)
         cgd = self.Cgd(**kw)
@@ -248,7 +249,7 @@ class TrivialXtor():
         C = (1 + rg*y11)*np.conj(y11)*se
         return Sv, Si, C
 
-    def Y_ext(self, w: FltOrArr, H: FltOrArr, **kw):
+    def Y_ext(self, w: FltOrArr, H: CmplxOrArr, **kw):
         """Extrinsic Y-parameters, ports (g,s), (d,s): Y_int with rg in series with the gate."""
         y11, y12, y21, y22 = self.Y_int(w, H, **kw)
         rg = self.patch.f['rg']

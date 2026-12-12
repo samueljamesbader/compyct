@@ -2,7 +2,7 @@ from functools import cached_property
 
 from compyct.definitions.sweep import Sweep1D, ZeroSweepPlan
 from compyct.definitions.testbench import Result
-from typing import TYPE_CHECKING, ClassVar, Mapping
+from typing import TYPE_CHECKING, Any, ClassVar, Mapping
 from compyct.util.numbers import DEFAULT_TEMP_C
 from compyct.definitions.testbench import NilEmbedding, TestBench
 from compyct.testbenches.biased_nport_helper import BiasedNPortMixin, IDriveConstraint
@@ -237,7 +237,7 @@ class NoiseFigureTB(OpenOutputNoiseTB[NoiseFigureResult]):
 
     def analysis_func(self, simulation: Simulation, bias_ind: int, nodeset: str, opsolve: int):
         out = self._output_nodes(simulation)
-        kw = dict(run=False, nodeset=nodeset, opsolve=opsolve)
+        kw: dict[str,Any] = dict(run=False, nodeset=nodeset, opsolve=opsolve)
         b = bias_ind
         simulation.alter_instance('zport1', mode=0, r=0, l=0)
         simulation.noise(*out, 'Vport1', frequencies=self._freqs, analysis_name=f'nf{b}_short', **kw)
