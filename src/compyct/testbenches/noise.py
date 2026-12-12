@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from compyct.definitions.testbench import DUT, Embedding, Model
     from compyct.definitions.testbench import AlterableStructure, RawResult
     from compyct.util.inspice_util import Circuit, Simulation
+    from matplotlib.axes import Axes
 
 
 class FlickerResult(Result, kw_only=True):
@@ -283,6 +284,66 @@ class NoiseFigureTB(OpenOutputNoiseTB[NoiseFigureResult]):
                               outer=self.sweep_plan.outer, inner=self.sweep_plan.inner,
                               temp_C=float(self.temp_C))
 
+    PLOT_NAMES: ClassVar[tuple[str, ...]] = ('NFmin', 'Rn', 'GammaOpt')
+
+    @classmethod
+    def quickplot_mpl_axes(cls, result_main: NoiseFigureResult|None,
+                           result_ref: NoiseFigureResult|None, axes: Mapping[str, Axes],
+                           outer_val: float|None = None, Z0: float = 50.0) -> None:
+        """Draw NFmin and Rn versus frequency, and GammaOpt on a Smith chart, at one outer sweep
+        value, with one color per inner sweep value.  ``result_ref`` is drawn as dots,
+        ``result_main`` as lines.
+
+        Args:
+            axes: Axes keyed by any of ``PLOT_NAMES``.
+            outer_val: The outer sweep value to plot (the closest one present); None for the
+                largest.
+            Z0: Reference impedance of GammaOpt [Ohm].
+        """
+        import numpy as np
+        import matplotlib.pyplot as plt
+        from skrf.plotting import smith
+        res = result_ref or result_main
+        assert res is not None, "At least one of result_main or result_ref must be provided"
+        results = [r for r in (result_ref, result_main) if r is not None]
+        outers = sorted({o for r in results for (o, _) in r.data})
+        if outer_val is None:
+            outer_val = outers[-1]
+        else:
+            target = outer_val
+            outer_val = min(outers, key=lambda o: abs(o - target))
+        inners = sorted({i for r in results for (o, i) in r.data if o == outer_val})
+        colors = plt.get_cmap('viridis')(np.linspace(0, .9, max(len(inners), 1)))
+
+        for pname, ax in axes.items():
+            if pname == 'GammaOpt':
+                smith(ax=ax, draw_labels=True)
+            for color, inner_val in zip(colors, inners):
+                label = f'{res.inner} = {inner_val:g}'
+                key = (outer_val, inner_val)
+                for r, style in ((result_ref, '.'), (result_main, '-')):
+                    if r is None or key not in r.data:
+                        continue
+                    shadowed = r is result_ref and result_main is not None and key in result_main.data
+                    d = r.data[key]
+                    if pname == 'GammaOpt':
+                        yopt_norm = (d['Gopt'] + 1j*d['Bopt'])*Z0
+                        gamma = (1 - yopt_norm)/(1 + yopt_norm)
+                        x, y = gamma.real, gamma.imag
+                    else:
+                        x, y = r.freq, d[pname]
+                    ax.plot(x, y, style, color=color, label=None if shadowed else label)
+            title = f'{res.name}, {res.outer} = {outer_val:g}'
+            if pname == 'GammaOpt':
+                ax.set_title(f'GammaOpt (Z0 = {Z0:g} Ohm)\n{title}')
+            else:
+                ax.set_xscale('log')
+                ax.set_xlabel('Frequency [Hz]')
+                ax.set_ylabel({'NFmin': 'NFmin [dB]', 'Rn': 'Rn [Ohm]'}[pname])
+                ax.set_title(title)
+            if inners:
+                ax.legend()
+
 
 class XtorVDriveNoiseFigureTB(NoiseFigureTB):
     """Noise parameters of a transistor biased at given gate and drain voltages (sweeps 'gate',
@@ -348,3 +409,18 @@ if __name__ == "__main__":
                              normalized_current=True)
     print(tb.get_simulation(dut,txmod)[0])
     print(tb.run_isolated_sim(dut,txmod))
+
+    # Noise parameters, biased at a drain current, against the analytical model
+    from compyct.examples.trivial_xtor_defs import TrivialXtor
+    nf_patch = {'rg': 1e4, 'fnscale': 1e-16}
+    tb_nf = XtorIDriveNoiseFigureTB(name="nf_idrive", freq_sweep=Sweep1D([1e6, 1e7, 1e8, 1e9, 1e10]),
+                                    vg_bounds=(-.5, 1.5),
+                                    sweep_plan=RectangularSweepPlan({'start': 1, 'stop': 100, 'nump': 3},
+                                                                    [.5, 1], names=('drain_current', 'drain')),
+                                    normalized_current=True)
+    nf_sim = tb_nf.run_isolated_sim(dut, txmod, override_mparams=nf_patch)
+    #nf_ana = TrivialXtor(txmod.param_schema.mpp_(**dict(dut.iparams)).filled() | nf_patch)\
+    #    .eval_testbench(tb_nf)
+    XtorIDriveNoiseFigureTB.quickplot_mpl(result_main=nf_sim)#, result_ref=nf_ana)
+
+    import matplotlib.pyplot as plt; plt.show()

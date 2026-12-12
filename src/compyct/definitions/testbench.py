@@ -11,6 +11,8 @@ if TYPE_CHECKING:
     from compyct.simulation.repeater import Repeater
     from compyct.definitions.param_schema import ParamSchema, ParamPatch, ParamPatchLike
     from compyct.definitions.param_schema import ParamPlace, ParamDefLike
+    from collections.abc import Mapping
+    from matplotlib.axes import Axes
     type RawResult = dict[str,Analysis]
 
 class BenchData: 
@@ -282,9 +284,41 @@ class TestBench[R: Result]:
     def run_isolated_sim(self, dut: DUT, model: Model, override_mparams: ParamPatchLike = {}) -> R:
         return self.with_DUT(dut).run_isolated_sim(model, override_mparams=override_mparams)
 
-    @staticmethod
-    def quickplot_mpl(result_main: R|None, result_ref: R|None = None):
-        raise NotImplementedError("TestBench subclass must implement (static) quickplot_mpl()")
+    PLOT_NAMES: ClassVar[tuple[str, ...]] = ()
+    """The plots quickplot_mpl() can draw, one axes each, in default order."""
+
+    @classmethod
+    def quickplot_mpl(cls, result_main: R|None, result_ref: R|None = None,
+                      plot_names: Sequence[str]|None = None, **kwargs) -> dict[str, Axes]:
+        """Plot results in a new figure, one axes per plot, side by side.
+
+        Subclasses draw on the axes in quickplot_mpl_axes(), which gets the other keyword
+        arguments.
+
+        Args:
+            plot_names: Any subset of PLOT_NAMES, in the order to draw them; None for all.
+        Returns:
+            The axes, keyed by plot name.
+        """
+        if not cls.PLOT_NAMES:
+            raise NotImplementedError(f"{cls.__name__} has no PLOT_NAMES to quickplot")
+        import matplotlib.pyplot as plt
+        plot_names = list(cls.PLOT_NAMES if plot_names is None else plot_names)
+        if bad := [p for p in plot_names if p not in cls.PLOT_NAMES]:
+            raise ValueError(f"Unknown plot names {bad}; choose from {cls.PLOT_NAMES}")
+        if not plot_names:
+            raise ValueError("No plot names given")
+        fig, axs = plt.subplots(1, len(plot_names), figsize=(4.5*len(plot_names), 4), squeeze=False)
+        axes = dict(zip(plot_names, axs[0]))
+        cls.quickplot_mpl_axes(result_main, result_ref, axes, **kwargs)
+        fig.tight_layout()
+        return axes
+
+    @classmethod
+    def quickplot_mpl_axes(cls, result_main: R|None, result_ref: R|None,
+                           axes: Mapping[str, Axes], **kwargs) -> None:
+        """Draw results on the given axes, keyed by plot names from PLOT_NAMES."""
+        raise NotImplementedError(f"{cls.__name__} must implement quickplot_mpl_axes()")
 
 class _ResultHeader(msgspec.Struct):
     """Just enough of a serialized Result to find out which class to decode it as."""
@@ -383,3 +417,11 @@ class ConnectedTestBench[TB: TestBench]:
         # So we'll just re-use the repeater to run the analyses
         repeater = self.get_repeater(model, override_mparams=override_mparams)
         return repeater.run_analyses()
+
+class ConnectedTestBenchView[TB: TestBench]:
+    def __init__(self, connected_testbench: ConnectedTestBench[TB],
+                 plot_kwargs_by_name: dict[str, dict[str,Any]]|None=None):
+        self.ctb = connected_testbench
+        self.plot_kwargs_by_name = plot_kwargs_by_name
+
+type ConnectedTestBenchViewLike[TB: TestBench] = ConnectedTestBench[TB]|ConnectedTestBenchView[TB]
