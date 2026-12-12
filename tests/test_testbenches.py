@@ -469,9 +469,10 @@ def test_repeater_alter_before_first_run(txmod, dut, analytic, temp_C):
 
 NF_FREQS = [1e6, 1e8, 1e9, 1e10]
 NF_PLAN = RectangularSweepPlan(slice(.5, 1, .5), [.5, 1], names=('gate', 'drain'))
-NF_PATCH = {'rg': 1e4, 'fnscale': 1e-16}
+NF_PATCH = {'rg': 1e4, 'fnscale': 1e-16, 'gamma': 1.0}
 """Comparable rg thermal and drain flicker noise over NF_FREQS, so neither dominates.  With
-either alone the noise parameters are degenerate (Gopt -> 0, see docs/source/noise_math.md)."""
+either alone the noise parameters are degenerate (Gopt -> 0, see docs/source/noise_math.md).
+The channel thermal noise overtakes the flicker within NF_FREQS, so both drain noises count."""
 
 def make_nf_tb(plan: SweepPlan = NF_PLAN, **kwargs):
     from compyct.testbenches.noise import XtorVDriveNoiseFigureTB
@@ -512,7 +513,7 @@ def test_nf_analytic_noise_params(analytic):
     w = 2*np.pi*np.array(NF_FREQS)
     y11, y12, y21, y22 = ana.Y_int(w, H=ana.H_trap(w), **kw)
     rg = ana.patch.f['rg']
-    sid = ana.patch.f['fnscale']*kw['VG']/(w/(2*np.pi))
+    sid = ana.S_ID(w, **kw)
     p = noise_params_from_abcd_noise(*ana.abcd_noise(w, **kw))
     Yopt = p['Gopt'] + 1j*p['Bopt']
 

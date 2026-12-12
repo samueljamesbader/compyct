@@ -31,8 +31,9 @@ module trivial_xtor(d,g,s,b);
     `MPRco( fnscale, 1.0,    "A^2/Hz",       0,    inf,    "Flicker noise PSD @ 1Hz" )
     `MPRcz( cgd0,      0,         "F",                     "Constant gate-drain capacitance" )
     `MPRcz( rg,        0,       "Ohm",                     "Gate resistance" )
+    `MPRcz( gamma,     0,          "",                     "Channel thermal noise factor" )
 
-    real vth, qg_oA, qg, qd, qs, beta, vu, v, rsb, rtrap, ctrap, vtshift;
+    real vth, qg_oA, qg, qd, qs, beta, vu, v, rsb, rtrap, ctrap, vtshift, gm;
 analog begin
 
     // Gate resistance (with thermal noise) from the external to the internal gate;
@@ -79,6 +80,10 @@ analog begin
 
     // Add some flicker noise
     I(d,s) <+ flicker_noise(fnscale*V(gi,s),1.0,"flicker");
+
+    // Channel thermal noise, 4kT*gamma*gm, with gm at frozen traps (dqg_oA/dV(gi,s) * w * v)
+    gm = w * cg * v / (1+exp((vt0+vtshift-V(gi,s))/(n*vth)));
+    I(d,s) <+ white_noise(4*`P_K*$temperature*gamma*gm, "channel");
 
 end
 

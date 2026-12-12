@@ -57,6 +57,15 @@ class OpenOutputNoiseTB[R: Result](TestBench[R],BiasedNPortMixin):
     def _freqs(self) -> NDArrayFloat:
         return self.freq_sweep.to_numpy()
 
+    def sweep_unit(self, sweep_name: str|None) -> str:
+        """The unit of a bias sweep: 'A' (or 'A/m' with normalized_current) for a current forced
+        by an IDriveConstraint, else 'V'; '' for no sweep."""
+        if sweep_name is None:
+            return ''
+        if any(isinstance(b, IDriveConstraint) and b.value == sweep_name for b in self.biases.values()):
+            return 'A/m' if getattr(self, 'normalized_current', False) else 'A'
+        return 'V'
+
     def _port1_func(self, circuit: Circuit, portp: str, portm: str):
         raise NotImplementedError
 
@@ -183,6 +192,9 @@ class NoiseFigureResult(Result, kw_only=True):
     outer: str|None
     inner: str|None
     temp_C: float
+    outer_unit: str
+    inner_unit: str
+    """Units of the outer and inner sweep values, e.g. 'V', 'A' or 'A/m'."""
 
 
 class NoiseFigureTB(OpenOutputNoiseTB[NoiseFigureResult]):
@@ -282,6 +294,8 @@ class NoiseFigureTB(OpenOutputNoiseTB[NoiseFigureResult]):
             data[(float(outer_val), float(inner_val))] = noise_params_from_abcd_noise(Sv, Si, C)
         return self.resultant(freq=freq, data=data, testbench=self.registry_key(), name=self.name,
                               outer=self.sweep_plan.outer, inner=self.sweep_plan.inner,
+                              outer_unit=self.sweep_unit(self.sweep_plan.outer),
+                              inner_unit=self.sweep_unit(self.sweep_plan.inner),
                               temp_C=float(self.temp_C))
 
     PLOT_NAMES: ClassVar[tuple[str, ...]] = ('NFmin', 'Rn', 'GammaOpt')
@@ -302,6 +316,7 @@ class NoiseFigureTB(OpenOutputNoiseTB[NoiseFigureResult]):
         """
         import numpy as np
         import matplotlib.pyplot as plt
+        from matplotlib.ticker import EngFormatter
         from skrf.plotting import smith
         res = result_ref or result_main
         assert res is not None, "At least one of result_main or result_ref must be provided"
@@ -314,12 +329,14 @@ class NoiseFigureTB(OpenOutputNoiseTB[NoiseFigureResult]):
             outer_val = min(outers, key=lambda o: abs(o - target))
         inners = sorted({i for r in results for (o, i) in r.data if o == outer_val})
         colors = plt.get_cmap('viridis')(np.linspace(0, .9, max(len(inners), 1)))
+        fmt_outer = EngFormatter(unit=res.outer_unit, sep=' ')
+        fmt_inner = EngFormatter(unit=res.inner_unit, sep=' ')
 
         for pname, ax in axes.items():
             if pname == 'GammaOpt':
                 smith(ax=ax, draw_labels=True)
             for color, inner_val in zip(colors, inners):
-                label = f'{res.inner} = {inner_val:g}'
+                label = f'{res.inner} = {fmt_inner(inner_val)}'
                 key = (outer_val, inner_val)
                 for r, style in ((result_ref, '.'), (result_main, '-')):
                     if r is None or key not in r.data:
@@ -333,7 +350,7 @@ class NoiseFigureTB(OpenOutputNoiseTB[NoiseFigureResult]):
                     else:
                         x, y = r.freq, d[pname]
                     ax.plot(x, y, style, color=color, label=None if shadowed else label)
-            title = f'{res.name}, {res.outer} = {outer_val:g}'
+            title = f'{res.name}, {res.outer} = {fmt_outer(outer_val)}'
             if pname == 'GammaOpt':
                 ax.set_title(f'GammaOpt (Z0 = {Z0:g} Ohm)\n{title}')
             else:
@@ -392,12 +409,12 @@ class XtorIDriveNoiseFigureTB(XtorIDriveScaleMixin, NoiseFigureTB):
 if __name__ == "__main__":
     import dotenv
     dotenv.load_dotenv()
-
+    from compyct.testbenches.noise import XtorIDriveNoiseFigureTB
     from compyct.definitions.sweep import RectangularSweepPlan
     from compyct.definitions.testbench import XtorDUT
     from compyct.examples.trivial_xtor_defs import get_trivial_xtor_model
     txmod = get_trivial_xtor_model()
-    dut=XtorDUT({'l':2e-6},ref=txmod)
+    dut=XtorDUT({'l':2e-6, 'w': 100e-6},ref=txmod)
     tb = XtorVDriveFlickerTB(name="test", freq_sweep=Sweep1D([1e3, 1e6]),
                              sweep_plan=RectangularSweepPlan(slice(0,1,.5),[1],names=('gate','drain'),),)
     print(tb.get_simulation(dut,txmod)[0])
@@ -412,15 +429,15 @@ if __name__ == "__main__":
 
     # Noise parameters, biased at a drain current, against the analytical model
     from compyct.examples.trivial_xtor_defs import TrivialXtor
-    nf_patch = {'rg': 1e4, 'fnscale': 1e-16}
-    tb_nf = XtorIDriveNoiseFigureTB(name="nf_idrive", freq_sweep=Sweep1D([1e6, 1e7, 1e8, 1e9, 1e10]),
+    nf_patch = {'rg': 40.0, 'fnscale': 1e-14,'cgd0': 10e-15, 'gamma': 1.0}
+    tb_nf = XtorIDriveNoiseFigureTB(name="nf_idrive", freq_sweep=Sweep1D(slice(4e9,1e11,3e9)),
                                     vg_bounds=(-.5, 1.5),
-                                    sweep_plan=RectangularSweepPlan({'start': 1, 'stop': 100, 'nump': 3},
-                                                                    [.5, 1], names=('drain_current', 'drain')),
+                                    sweep_plan=RectangularSweepPlan([5,10,25,],
+                                            [.5, 1], names=('drain_current','drain')),
                                     normalized_current=True)
     nf_sim = tb_nf.run_isolated_sim(dut, txmod, override_mparams=nf_patch)
-    #nf_ana = TrivialXtor(txmod.param_schema.mpp_(**dict(dut.iparams)).filled() | nf_patch)\
-    #    .eval_testbench(tb_nf)
-    XtorIDriveNoiseFigureTB.quickplot_mpl(result_main=nf_sim)#, result_ref=nf_ana)
+    nf_ana = TrivialXtor(txmod.param_schema.mpp_(**dict(dut.iparams)).filled() | nf_patch)\
+        .eval_testbench(tb_nf)
+    XtorIDriveNoiseFigureTB.quickplot_mpl(result_main=nf_sim, result_ref=nf_ana)
 
     import matplotlib.pyplot as plt; plt.show()

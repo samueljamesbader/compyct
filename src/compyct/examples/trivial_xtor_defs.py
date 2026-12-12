@@ -194,7 +194,7 @@ class TrivialXtor():
             ndata={}
             for bias, kw in self._biased_nport_points(tb):
                 _, _, y21, y22 = self.Y_ext(w, H=self.H_trap(w), **kw)
-                sid = self.patch.f['fnscale']*np.abs(kw['VG']-kw['VS'])/freq
+                sid = self.S_ID(w, **kw)
                 svg = 4*kb*kw['T']*self.patch.f['rg']
                 svout = (sid + np.abs(y21)**2*svg)/np.abs(y22)**2
                 gain = np.abs(y21/y22)**2
@@ -210,6 +210,8 @@ class TrivialXtor():
                    for bias, kw in self._biased_nport_points(tb)}
             return tb.resultant(freq=freq, data=ndata, testbench=tb.registry_key(), name=tb.name, # type: ignore
                                 outer=tb.sweep_plan.outer, inner=tb.sweep_plan.inner,
+                                outer_unit=tb.sweep_unit(tb.sweep_plan.outer),
+                                inner_unit=tb.sweep_unit(tb.sweep_plan.inner),
                                 temp_C=float(tb.temp_C))
         else:
             raise NotImplementedError(f"Evaluation for testbench type {type(tb).__name__} is not implemented")
@@ -231,6 +233,14 @@ class TrivialXtor():
         return (1j*w*(cgs*(1+gtrap*H) + cgd), -1j*w*(cgd + cgs*gtrap*H),
                 gm*(1+gtrap*H) - 1j*w*cgd, gds - gm*gtrap*H + 1j*w*cgd)
 
+    def S_ID(self, w: FltOrArr, VD: float, VG: float, VS: float, VB: float, T: float) -> FltOrArr:
+        """One-sided PSD of the drain current noise [A²/Hz] at angular frequency w: flicker,
+        fnscale*|VGS|/f, plus channel thermal, 4kT*gamma*gm (gm with frozen traps)."""
+        from scipy.constants import Boltzmann as kb
+        flicker = self.patch.f['fnscale']*np.abs(VG-VS)/(w/(2*np.pi))
+        gm = self.GM(VD=VD, VG=VG, VS=VS, VB=VB, T=T, traps_move=False)
+        return flicker + 4*kb*T*self.patch.f['gamma']*gm
+
     def abcd_noise(self, w: FltOrArr, **kw):
         """ABCD noise correlations ``(Sv, Si, C)`` (see docs/source/noise_math.md), ports (g,s),
         (d,s), at angular frequency w, with the traps moving.
@@ -242,8 +252,7 @@ class TrivialXtor():
         from scipy.constants import Boltzmann as kb
         y11, _, y21, _ = self.Y_int(w, H=self.H_trap(w), **kw)
         rg = self.patch.f['rg']
-        sid = self.patch.f['fnscale']*np.abs(kw['VG']-kw['VS'])/(w/(2*np.pi))
-        se = sid/np.abs(y21)**2
+        se = self.S_ID(w, **kw)/np.abs(y21)**2
         Sv = 4*kb*kw['T']*rg + np.abs(1 + rg*y11)**2*se
         Si = np.abs(y11)**2*se
         C = (1 + rg*y11)*np.conj(y11)*se

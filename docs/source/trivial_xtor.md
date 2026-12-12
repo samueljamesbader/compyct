@@ -23,6 +23,7 @@ to check the testbenches against the analytical model in
 | `fnscale` | model | 1.0 | A²/(Hz·V) | Flicker noise PSD at 1 Hz, per volt of $V_{GS}$ |
 | `cgd0` | model | 0 | F | Constant gate-drain capacitance |
 | `rg` | model | 0 | Ω | Gate resistance (thermal noise included) |
+| `gamma` | model | 0 | | Channel thermal noise factor |
 
 The thermal voltage is $\phi_t = k_B T / q$.
 
@@ -157,11 +158,16 @@ where the traps are completely frozen.
 
 ## Noise
 
-There are two independent noise sources, both one-sided PSDs:
+There are three independent noise sources, all one-sided PSDs:
 
 - a flicker current noise from drain to source,
   $$S_{I_D}(f) = \frac{\text{fnscale} \cdot |V_{GS}|}{f} ,$$
   (VACASK uses the absolute value of a noise source's power);
+- a channel thermal current noise from drain to source,
+  $S_{I_D} = 4 k_B T \gamma g_m$, with $\gamma = $ `gamma` and the frozen-trap
+  $g_m$ at the operating point (so it vanishes at $V_{DS} = 0$, unlike a real
+  channel's $4 k_B T g_{d0}$). Below, $S_{I_D}$ means the sum of the two drain
+  noises;
 - the thermal noise of the gate resistance, equivalent to a voltage in series
   with the gate, $S_{V_g} = 4 k_B T r_g$ (at the device temperature).
 
@@ -180,7 +186,7 @@ S_{v,in} = \frac{S_{v,out}}{G} = \frac{S_{I_D}\,|D|^2}{|y_{21}|^2} + 4 k_B T r_g
 $$
 
 using the moving-trap $Y$ above. Well above the trap corner (and with
-$C_{gd} = 0$ and $r_g = 0$) the gate-referred noise reduces to
+$C_{gd} = 0$, $r_g = 0$ and $\gamma = 0$) the gate-referred noise reduces to
 
 $$S_{v,in} = \frac{\text{fnscale} \cdot V_{GS}}{f \, g_m^2} .$$
 

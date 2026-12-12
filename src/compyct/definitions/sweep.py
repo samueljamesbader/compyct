@@ -334,15 +334,22 @@ class RectangularSweepPlan(SweepPlan):
     >>> [(vo, vi.to_numpy().tolist()) for vo, vi in plan.iter_sweeps()]
     [(0.0, [0.0, 0.5, 1.0]), (1.0, [0.0, 0.5, 1.0]), (2.0, [0.0, 0.5, 1.0])]
     """
-    def __init__(self, inner_sweep:LinSweep1DLike, outer_vals:Sweep1DLike,
+    def __init__(self, inner_sweep:Sweep1DLike, outer_vals:Sweep1DLike,
                  names:tuple[str|None, str|None] = (None, None)):
         self.inner, self.outer = names
-        self.inner_sweep: LinSweep1D = LinSweep1D(inner_sweep)
+        self.inner_sweep: Sweep1D = Sweep1D(inner_sweep)
         self.outer_vals: Sequence[float] = Sweep1D(outer_vals).to_numpy().tolist()
 
     def iter_sweeps(self) -> Iterator[tuple[float, Sweep1D]]:
         for outer_val in self.outer_vals:
             yield outer_val, self.inner_sweep
+
+class UniformRectangularSweepPlan(RectangularSweepPlan):
+    """Sweep plan with the same uniform inner sweep at every outer value, using a uniform grid."""
+
+    def __init__(self, inner_sweep:LinSweep1DLike, outer_vals:Sweep1DLike,
+                 names:tuple[str|None, str|None] = (None, None)):
+        super().__init__(inner_sweep=inner_sweep, outer_vals=outer_vals, names=names)
 
 class RaggedSweepPlan(SweepPlan):
     """Sweep plan with a possibly different inner sweep at each outer value.
