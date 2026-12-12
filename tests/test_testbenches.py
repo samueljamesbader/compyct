@@ -435,6 +435,26 @@ def test_gate_resistance_repeater_alter(txmod, dut, analytic):
                       TrivialXtor(analytic.patch | {'rg': 2*RG}).eval_testbench(tb))
 
 
+@pytest.mark.parametrize("tbkind", ['spar', 'flicker'])
+@pytest.mark.parametrize("rgs", [(0.0, RG, 0.0), (RG, 0.0, RG)], ids=['0-nz-0', 'nz-0-nz'])
+def test_gate_resistance_repeater_alter_across_zero(txmod, dut, analytic, tbkind, rgs):
+    """rg can be altered through the repeater to and from 0, where trivial_xtor collapses its
+    internal gate node.  Requires the VACASK fix for stale representative nodes after a change
+    in node collapsing (scratch/vacask-tracking/vacask-alter-nodecollapse.md); without it, the
+    analyses loading the stored operating point fail."""
+    from compyct.examples.trivial_xtor_defs import TrivialXtor
+    tb, assert_match = {'spar': (make_spar_tb(), assert_spar_match),
+                        'flicker': (make_flicker_tb(), assert_flicker_match)}[tbkind]
+    first, *rest = rgs
+    repeater = tb.get_repeater(dut, txmod, override_mparams={'rg': first})
+    assert_match(repeater.run_analyses(),
+                 TrivialXtor(analytic.patch | {'rg': first}).eval_testbench(tb))
+    for rg in rest:
+        repeater.alter_addressed(rg=rg)
+        assert_match(repeater.run_analyses(),
+                     TrivialXtor(analytic.patch | {'rg': rg}).eval_testbench(tb))
+
+
 @pytest.mark.parametrize("temp_C", [27, 85])
 def test_repeater_alter_before_first_run(txmod, dut, analytic, temp_C):
     """Model and instance parameters can be altered before the repeater has run, and the
