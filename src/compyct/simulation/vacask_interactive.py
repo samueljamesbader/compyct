@@ -93,6 +93,14 @@ class VacaskRepeater(Repeater):
         super().__init__(ctb, simulation, alterable_structure)
         self._tmp_dir = get_vacaskpy_setup().path
 
+        # Load the built-in devices (e.g. spice/resistor.osdi) from this vacask's own module
+        # directory: InSpice discovers vacask_bin's by default, which may be built for a
+        # different OSDI version.  The simulation keeps its own copy of the path (taken from
+        # the simulator when it was created), which is what its netlist uses.
+        # TODO: THIS IS A HACK for using vacask instead of vacask-bin.
+        import vacask # type: ignore
+        simulation._osdi_path = vacask.modulePath()[0] # type: ignore
+
         self._simulation=self.with_renamed_analyses_for_uniqueness(simulation)
         simulator = cast('VacaskSimulator',simulation.simulator)
         self._analyses = simulator._raw_analyses(self._simulation)
@@ -111,12 +119,6 @@ class VacaskRepeater(Repeater):
         self._cir  = Circuit(tab, comp, s)
         assert self._cir.isValid(), s.message()
         
-        # Elaborate now, so _alter can set parameters before the first run.  The control
-        # block's alter command elaborates by itself (cmd_alter does a default elaboration),
-        # but _alter calls Circuit.set*Parameter directly, which doesn't, and there are no
-        # models or instances to alter until elaboration.  The control block's options (e.g.
-        # temp) are still applied when it runs, as changes on top of this elaboration.
-        assert self._cir.elaborate(status=s), s.message()
         self._interp = CommandInterpreter(tab, self._cir)
         
 
@@ -151,6 +153,10 @@ class VacaskRepeater(Repeater):
         
     def _alter(self, name:str, instance_or_model:str, **alterations):
         from vacask import Value # type: ignore
+
+        # Only matters if the circuit has not been elaborated yet.
+        # This line ensures that we can alter parameters before the first run.
+        self._interp.defaultElaboration(self._s)
 
         # TODO: Vacask defines plural e.g. setInstanceParameters which may be faster
         setter,getter = (self._cir.setInstanceParameter, self._cir.instanceParameter)\

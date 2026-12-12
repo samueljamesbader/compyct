@@ -1645,10 +1645,10 @@ wheels = [
 
 [[package]]
 name = "vacask"
-version = "0.3.5.dev168+g3b52a4322.d20261112"
+version = "0.3.5.dev224+g222a93294.d20261212"
 source = { registry = "wheelhouse/repaired" }
 wheels = [
-    { path = "vacask-0.3.5.dev168+g3b52a4322.d20261112-cp314-cp314-manylinux_2_34_x86_64.whl" },
+    { path = "vacask-0.3.5.dev224+g222a93294.d20261212-cp314-cp314-manylinux_2_34_x86_64.whl" },
 ]
 
 [[package]]
