@@ -110,6 +110,13 @@ class VacaskRepeater(Repeater):
         comp = OpenvafCompiler()
         self._cir  = Circuit(tab, comp, s)
         assert self._cir.isValid(), s.message()
+        
+        # Elaborate now, so _alter can set parameters before the first run.  The control
+        # block's alter command elaborates by itself (cmd_alter does a default elaboration),
+        # but _alter calls Circuit.set*Parameter directly, which doesn't, and there are no
+        # models or instances to alter until elaboration.  The control block's options (e.g.
+        # temp) are still applied when it runs, as changes on top of this elaboration.
+        assert self._cir.elaborate(status=s), s.message()
         self._interp = CommandInterpreter(tab, self._cir)
         
 

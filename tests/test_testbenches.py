@@ -433,3 +433,15 @@ def test_gate_resistance_repeater_alter(txmod, dut, analytic):
     repeater.alter_addressed(rg=2*RG)
     assert_spar_match(repeater.run_analyses(),
                       TrivialXtor(analytic.patch | {'rg': 2*RG}).eval_testbench(tb))
+
+
+@pytest.mark.parametrize("temp_C", [27, 85])
+def test_repeater_alter_before_first_run(txmod, dut, analytic, temp_C):
+    """Model and instance parameters can be altered before the repeater has run, and the
+    testbench's options (temperature) still apply."""
+    from compyct.examples.trivial_xtor_defs import TrivialXtor
+    tb = DCIdVd("IdVd", IDVD_PLAN, temp_C=temp_C)
+    repeater = tb.get_repeater(dut, txmod)
+    repeater.alter_addressed(vt0=.3, l=3e-6)
+    altered = TrivialXtor(analytic.patch | {'vt0': .3, 'l': 3e-6})
+    assert_results_match(repeater.run_analyses(), altered.eval_testbench(tb), dut.norm_width())
