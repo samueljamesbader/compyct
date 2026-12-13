@@ -19,6 +19,7 @@ dependencies = [
     "pint>=0.26.2",
     "msgspec>=0.23.0",
     "scikit-rf>=2.3.0",
+    "pyside6>=6.12.1",
 ]
 
 [project.scripts]

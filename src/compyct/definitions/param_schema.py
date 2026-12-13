@@ -25,6 +25,7 @@ Example:
 import builtins
 from dataclasses import dataclass
 from functools import wraps
+from os import PathLike
 from types import CodeType
 from enum import StrEnum, auto
 from typing import Any, Collection, Literal, Mapping, Self, cast, overload
@@ -513,6 +514,16 @@ class ParamSchema():
         eval_patch = input_defaults | dict(patch)
         return eval(expr, globals={}, locals=eval_patch)
 
+    def save_patch(self, patch: ParamPatchLike[Self], path: PathLike|str):
+        import yaml
+        with open(path, 'w') as f:
+            yaml.dump(dict(patch), f)
+    def load_patch(self, path: PathLike|str) -> ParamPatch[Self]:
+        import yaml
+        with open(path, 'r') as f:
+            data = yaml.safe_load(f)
+        return self.mpp_(**data)
+
 class _TypedDictView[dtype: float|int|str]:
     """Typed view of a varied-dtype value mapping for a specific dtype."""
     def __init__(self, d: Mapping[str,float|int|str]): self._d=weakref.ref(d)
@@ -723,6 +734,9 @@ class ParamPatch[PS:ParamSchema](frozendict[str, float|int|str]):
         modl_params=ParamPatch(self.param_schema,**{k:v for k,v in self.items() if k in model_keys})
         inst_params=ParamPatch(self.param_schema,**{k:v for k,v in self.items() if k in inst_keys})
         return modl_params,inst_params
+
+    def save(self, file_path: PathLike|str):
+        self.param_schema.save_patch(self, file_path)
 
 type ParamPatchLike[PS: ParamSchema] = ParamPatch[PS] | Mapping[str,float|int|str]
 """A :class:`ParamPatch` or an equivalent plain mapping."""
