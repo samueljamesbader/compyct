@@ -7,7 +7,9 @@ from compyct.util.serialize import NDArrayFloat  # noqa: TC001 -- needed at runt
 from compyct.util.numbers import DEFAULT_TEMP_C
 
 if TYPE_CHECKING:
-    from typing import Mapping
+    from typing import Iterable, Mapping
+    from matplotlib.axes import Axes
+    from compyct.definitions.plotting import PlotSeries
     from compyct.util.inspice_util import Circuit, Simulation
     from compyct.definitions.testbench import AlterableStructure, RawResult
     from compyct.definitions.param_schema import ParamPatchLike
@@ -80,79 +82,90 @@ class DCSweepTB(TestBench[DCSweepTBResult]):
                 swdict[f'V_{trm[0].upper()} [V]'] =  np.asarray(getattr(raw_result[f'dcswp{isweep}'],f'{trm}'))
                 if W is not None:
                     swdict[f'{s}I_{trm[0].upper()}/W [A/m]'] = swdict[f'{s}I_{trm[0].upper()} [A]'] / W
-        return self.resultant(data=result, testbench=self.registry_key(), name=self.name, sign=self._sign, inner=self.inner, outer=self.outer,
-                             temp_C=float(self.temp_C))
+        return self._make_result(result)
+
+    def _make_result(self, data: dict[float, dict[str, NDArrayFloat]]) -> DCSweepTBResult:
+        return self.resultant(data=data, testbench=self.registry_key(), name=self.name,
+                              sign=self._sign, inner=self.inner, outer=self.outer,
+                              temp_C=float(self.temp_C))
+
+    def empty_result(self) -> DCSweepTBResult:
+        """As the DUT isn't known, the width-normalized currents are always included."""
+        import numpy as np
+        s = '-' if self._sign < 0 else ''
+        result = {}
+        for outer_val, sweep in self._sweep_plan.iter_sweeps():
+            n = len(sweep.to_numpy())
+            result[float(outer_val)] = swdict = {}
+            for trm in (self.inner, self.outer):
+                t = trm[0].upper()
+                for k in (f'{s}I_{t} [A]', f'V_{t} [V]', f'{s}I_{t}/W [A/m]'):
+                    swdict[k] = np.full(n, np.nan)
+        return self._make_result(result)
+
+    PLOT_NAMES: ClassVar[tuple[str, ...]] = ('ID',)
+    """The drain current versus the inner sweep voltage."""
+    DEFAULT_YSCALE: ClassVar[str] = 'linear'
+
+    @staticmethod
+    def _plot_keys(result: DCSweepTBResult, normalize_y: bool) -> tuple[str, str]:
+        s = '-' if result.sign < 0 else ''
+        return (f'V_{result.inner[0].upper()} [V]',
+                f'{s}I_D/W [A/m]' if normalize_y else f'{s}I_D [A]')
 
     @classmethod
-    def quickplot_mpl(cls, result_main: DCSweepTBResult|None,
-                      result_ref: DCSweepTBResult|None = None,
-                      yscale: str='linear', ax=None, normalize_y=False):
-        res = result_ref or result_main
-        assert res is not None, "At least one of result_main or result_ref must be provided"
+    def plot_mpl_setup_axes(cls, axes: Mapping[str, Axes], template: DCSweepTBResult,
+                            yscale: str|None = None, normalize_y: bool = False) -> None:
+        yscale = yscale or cls.DEFAULT_YSCALE
+        xkey, ykey = cls._plot_keys(template, normalize_y)
+        for ax in axes.values():
+            ax.set_yscale(yscale)
+            ax.set_xlabel(xkey)
+            ax.set_ylabel(f'|{ykey}|' if yscale == 'log' else ykey)
+            ax.set_title(template.name)
 
+    @classmethod
+    def plot_mpl_series(cls, result: DCSweepTBResult, yscale: str|None = None,
+                        normalize_y: bool = False) -> Iterable[PlotSeries]:
+        """One curve per outer sweep value.
+
+        Args:
+            yscale: 'linear' or 'log' (which plots the magnitude); None for the class default.
+            normalize_y: Plot the width-normalized current.
+        """
         import numpy as np
-        import matplotlib.pyplot as plt
-        res_main = result_main.data if result_main is not None else {}
-        res_ref = result_ref.data if result_ref is not None else {}
-
-        if ax is None:
-            _, ax = plt.subplots()
-        s = '-' if res.sign < 0 else ''
-        xkey = f'V_{res.inner[0].upper()} [V]'
-        ykey = f'{s}I_D/W [A/m]' if normalize_y else f'{s}I_D [A]'
-        olabel = f'V_{res.outer[0].upper()}'
-
-        outer_vals = sorted(set(res_main.keys()) | set(res_ref.keys()))
-        colors = plt.get_cmap('viridis')(np.linspace(0, .9, max(len(outer_vals), 1)))
-        for color, outer_val in zip(colors, outer_vals):
-            label = f'{olabel} = {outer_val:g} V'
-            if outer_val in res_ref:
-                r = res_ref[outer_val]
-                y = np.abs(r[ykey]) if yscale == 'log' else r[ykey]
-                ax.plot(r[xkey], y, '.', color=color,
-                        label=(None if res_main and outer_val in res_main else label))
-            if outer_val in res_main:
-                r = res_main[outer_val]
-                y = np.abs(r[ykey]) if yscale == 'log' else r[ykey]
-                ax.plot(r[xkey], y, '-', color=color, label=label)
-
-        ax.set_yscale(yscale)
-        ax.set_xlabel(xkey)
-        ax.set_ylabel(f'|{ykey}|' if yscale == 'log' else ykey)
-        ax.set_title(res.name)
-        if outer_vals:
-            ax.legend()
-        return ax
+        from compyct.definitions.plotting import PlotSeries
+        yscale = yscale or cls.DEFAULT_YSCALE
+        xkey, ykey = cls._plot_keys(result, normalize_y)
+        olabel = f'V_{result.outer[0].upper()}'
+        for outer_val, r in sorted(result.data.items()):
+            y = np.abs(r[ykey]) if yscale == 'log' else r[ykey]
+            yield PlotSeries('ID', outer_val, r[xkey], y, f'{olabel} = {outer_val:g} V')
 
 
 class DCIdVg(DCSweepTB):
     DEFAULT_MAPPING = {'g':'gate', 'd':'drain', 'b':'gnd', 's':'gnd'}
     inner = 'gate'
     outer = 'drain'
+    DEFAULT_YSCALE = 'log'
 
     def __init__(self, name:str, sweep_plan: SweepPlan,
                     biases: Mapping[str, str|float]=DEFAULT_MAPPING, pol='n',
                     temp_C: float = DEFAULT_TEMP_C):
         super().__init__(name=name, sweep_plan=sweep_plan, biases=biases,
                          sign = (-1 if pol=='p' else 1), temp_C=temp_C)
-    @classmethod
-    def quickplot_mpl(cls,*args,**kwargs):
-        return super().quickplot_mpl(*args,**({'yscale': 'log', **kwargs}))
 
 class DCIdVd(DCSweepTB):
     DEFAULT_MAPPING = {'g':'gate', 'd':'drain', 'b':'gnd', 's':'gnd'}
     inner = 'drain'
     outer = 'gate'
+    DEFAULT_YSCALE = 'linear'
 
-    def __init__(self, name:str, sweep_plan: SweepPlan, 
+    def __init__(self, name:str, sweep_plan: SweepPlan,
                     biases: Mapping[str, str|float]=DEFAULT_MAPPING, pol='n',
                     temp_C: float = DEFAULT_TEMP_C):
         super().__init__(name=name, sweep_plan=sweep_plan, biases=biases,
                          sign = (-1 if pol=='p' else 1), temp_C=temp_C)
-
-    @classmethod
-    def quickplot_mpl(cls,*args,**kwargs):
-        return super().quickplot_mpl(*args,**({'yscale': 'linear', **kwargs}))
 
 
 if __name__ == '__main__':

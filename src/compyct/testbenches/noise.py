@@ -13,7 +13,9 @@ if TYPE_CHECKING:
     from compyct.definitions.testbench import DUT, Embedding, Model
     from compyct.definitions.testbench import AlterableStructure, RawResult
     from compyct.util.inspice_util import Circuit, Simulation
+    from collections.abc import Iterable
     from matplotlib.axes import Axes
+    from compyct.definitions.plotting import PlotSeries
 
 
 class FlickerResult(Result, kw_only=True):
@@ -292,74 +294,82 @@ class NoiseFigureTB(OpenOutputNoiseTB[NoiseFigureResult]):
                               f"the Z0+jZ0 check, relative error {err:.3g}")
             # float(): numpy scalars aren't serializable
             data[(float(outer_val), float(inner_val))] = noise_params_from_abcd_noise(Sv, Si, C)
+        return self._make_result(freq, data)
+
+    NOISE_PARAMS: ClassVar[tuple[str, ...]] = ('NFmin', 'Rn', 'Gopt', 'Bopt', 'N')
+    """The fields of each bias point's data, see :class:`NoiseFigureResult`."""
+
+    def _make_result(self, freq: NDArrayFloat, data: dict[tuple[float,float], dict[str, NDArrayFloat]])\
+            -> NoiseFigureResult:
         return self.resultant(freq=freq, data=data, testbench=self.registry_key(), name=self.name,
                               outer=self.sweep_plan.outer, inner=self.sweep_plan.inner,
                               outer_unit=self.sweep_unit(self.sweep_plan.outer),
                               inner_unit=self.sweep_unit(self.sweep_plan.inner),
                               temp_C=float(self.temp_C))
 
+    def empty_result(self) -> NoiseFigureResult:
+        import numpy as np
+        freq = np.asarray(self._freqs, dtype=np.float64)
+        data = {(float(o), float(i)): {k: np.full(len(freq), np.nan) for k in self.NOISE_PARAMS}
+                for o, i in self._iter_bias_values()}
+        return self._make_result(freq, data)
+
     PLOT_NAMES: ClassVar[tuple[str, ...]] = ('NFmin', 'Rn', 'GammaOpt')
+    """NFmin and Rn versus frequency, and GammaOpt on a Smith chart."""
+
+    @staticmethod
+    def _plot_outer_val(result: NoiseFigureResult, outer_val: float|None) -> float:
+        """The outer sweep value present in the result closest to outer_val, or the largest."""
+        outers = sorted({o for (o, _) in result.data})
+        if outer_val is None:
+            return outers[-1]
+        return min(outers, key=lambda o: abs(o - outer_val))
 
     @classmethod
-    def quickplot_mpl_axes(cls, result_main: NoiseFigureResult|None,
-                           result_ref: NoiseFigureResult|None, axes: Mapping[str, Axes],
-                           outer_val: float|None = None, Z0: float = 50.0) -> None:
-        """Draw NFmin and Rn versus frequency, and GammaOpt on a Smith chart, at one outer sweep
-        value, with one color per inner sweep value.  ``result_ref`` is drawn as dots,
-        ``result_main`` as lines.
-
-        Args:
-            axes: Axes keyed by any of ``PLOT_NAMES``.
-            outer_val: The outer sweep value to plot (the closest one present); None for the
-                largest.
-            Z0: Reference impedance of GammaOpt [Ohm].
-        """
-        import numpy as np
-        import matplotlib.pyplot as plt
+    def plot_mpl_setup_axes(cls, axes: Mapping[str, Axes], template: NoiseFigureResult,
+                            outer_val: float|None = None, Z0: float = 50.0) -> None:
         from matplotlib.ticker import EngFormatter
         from skrf.plotting import smith
-        res = result_ref or result_main
-        assert res is not None, "At least one of result_main or result_ref must be provided"
-        results = [r for r in (result_ref, result_main) if r is not None]
-        outers = sorted({o for r in results for (o, _) in r.data})
-        if outer_val is None:
-            outer_val = outers[-1]
-        else:
-            target = outer_val
-            outer_val = min(outers, key=lambda o: abs(o - target))
-        inners = sorted({i for r in results for (o, i) in r.data if o == outer_val})
-        colors = plt.get_cmap('viridis')(np.linspace(0, .9, max(len(inners), 1)))
-        fmt_outer = EngFormatter(unit=res.outer_unit, sep=' ')
-        fmt_inner = EngFormatter(unit=res.inner_unit, sep=' ')
-
+        fmt_outer = EngFormatter(unit=template.outer_unit, sep=' ')
+        title = f'{template.name}, {template.outer} = {fmt_outer(cls._plot_outer_val(template, outer_val))}'
         for pname, ax in axes.items():
             if pname == 'GammaOpt':
                 smith(ax=ax, draw_labels=True)
-            for color, inner_val in zip(colors, inners):
-                label = f'{res.inner} = {fmt_inner(inner_val)}'
-                key = (outer_val, inner_val)
-                for r, style in ((result_ref, '.'), (result_main, '-')):
-                    if r is None or key not in r.data:
-                        continue
-                    shadowed = r is result_ref and result_main is not None and key in result_main.data
-                    d = r.data[key]
-                    if pname == 'GammaOpt':
-                        yopt_norm = (d['Gopt'] + 1j*d['Bopt'])*Z0
-                        gamma = (1 - yopt_norm)/(1 + yopt_norm)
-                        x, y = gamma.real, gamma.imag
-                    else:
-                        x, y = r.freq, d[pname]
-                    ax.plot(x, y, style, color=color, label=None if shadowed else label)
-            title = f'{res.name}, {res.outer} = {fmt_outer(outer_val)}'
-            if pname == 'GammaOpt':
-                ax.set_title(f'GammaOpt (Z0 = {Z0:g} Ohm)\n{title}')
+                ax.set_autoscale_on(False)
+                ax.set_title(title)
+                ax.text(.02, .02, r'$\Gamma_\mathrm{opt}$', transform=ax.transAxes,
+                        ha='left', va='bottom', fontsize='large')
             else:
                 ax.set_xscale('log')
                 ax.set_xlabel('Frequency [Hz]')
                 ax.set_ylabel({'NFmin': 'NFmin [dB]', 'Rn': 'Rn [Ohm]'}[pname])
                 ax.set_title(title)
-            if inners:
-                ax.legend()
+
+    @classmethod
+    def plot_mpl_series(cls, result: NoiseFigureResult, outer_val: float|None = None,
+                        Z0: float = 50.0) -> Iterable[PlotSeries]:
+        """At one outer sweep value, one curve per inner sweep value.
+
+        Args:
+            outer_val: The outer sweep value to plot (the closest one present); None for the
+                largest.
+            Z0: Reference impedance of GammaOpt [Ohm].
+        """
+        import numpy as np
+        from matplotlib.ticker import EngFormatter
+        from compyct.definitions.plotting import PlotSeries
+        outer_val = cls._plot_outer_val(result, outer_val)
+        fmt_inner = EngFormatter(unit=result.inner_unit, sep=' ')
+        for (o, i), d in sorted(result.data.items()):
+            if o != outer_val:
+                continue
+            label = f'{result.inner} = {fmt_inner(i)}'
+            yield PlotSeries('NFmin', i, result.freq, d['NFmin'], label)
+            yield PlotSeries('Rn', i, result.freq, d['Rn'], label)
+            yopt_norm = (d['Gopt'] + 1j*d['Bopt'])*Z0
+            with np.errstate(invalid='ignore'):  # NaN data, e.g. from empty_result()
+                gamma = (1 - yopt_norm)/(1 + yopt_norm)
+            yield PlotSeries('GammaOpt', i, gamma.real, gamma.imag, label)
 
 
 class XtorVDriveNoiseFigureTB(NoiseFigureTB):

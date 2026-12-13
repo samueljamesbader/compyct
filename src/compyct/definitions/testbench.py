@@ -11,8 +11,9 @@ if TYPE_CHECKING:
     from compyct.simulation.repeater import Repeater
     from compyct.definitions.param_schema import ParamSchema, ParamPatch, ParamPatchLike
     from compyct.definitions.param_schema import ParamPlace, ParamDefLike
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
     from matplotlib.axes import Axes
+    from compyct.definitions.plotting import PlotSeries, PlotUpdaterMPL
     type RawResult = dict[str,Analysis]
 
 class BenchData: 
@@ -284,41 +285,56 @@ class TestBench[R: Result]:
     def run_isolated_sim(self, dut: DUT, model: Model, override_mparams: ParamPatchLike = {}) -> R:
         return self.with_DUT(dut).run_isolated_sim(model, override_mparams=override_mparams)
 
+    def empty_result(self) -> R:
+        """A result with the structure this testbench produces (keys, sweep values, metadata),
+        but all-NaN data: e.g. a template for PlotUpdaterMPL before anything has run."""
+        raise NotImplementedError(f"{type(self).__name__} must implement empty_result()")
+
     PLOT_NAMES: ClassVar[tuple[str, ...]] = ()
-    """The plots quickplot_mpl() can draw, one axes each, in default order."""
+    """The plots this testbench can draw, one axes each, in default order."""
 
     @classmethod
     def quickplot_mpl(cls, result_main: R|None, result_ref: R|None = None,
-                      plot_names: Sequence[str]|None = None, **kwargs) -> dict[str, Axes]:
+                      plot_names: Sequence[str]|None = None, **opts) -> PlotUpdaterMPL:
         """Plot results in a new figure, one axes per plot, side by side.
-
-        Subclasses draw on the axes in quickplot_mpl_axes(), which gets the other keyword
-        arguments.
 
         Args:
             plot_names: Any subset of PLOT_NAMES, in the order to draw them; None for all.
+            opts: Plot options, as the testbench's plot_mpl_series() takes.
         Returns:
-            The axes, keyed by plot name.
+            The updater, through which the plots can be updated with new results.
         """
+        from compyct.definitions.plotting import PlotUpdaterMPL
         if not cls.PLOT_NAMES:
             raise NotImplementedError(f"{cls.__name__} has no PLOT_NAMES to quickplot")
+        template = result_ref if result_ref is not None else result_main
+        if template is None:
+            raise ValueError("At least one of result_main or result_ref must be provided")
         import matplotlib.pyplot as plt
         plot_names = list(cls.PLOT_NAMES if plot_names is None else plot_names)
-        if bad := [p for p in plot_names if p not in cls.PLOT_NAMES]:
-            raise ValueError(f"Unknown plot names {bad}; choose from {cls.PLOT_NAMES}")
         if not plot_names:
             raise ValueError("No plot names given")
         fig, axs = plt.subplots(1, len(plot_names), figsize=(4.5*len(plot_names), 4), squeeze=False)
-        axes = dict(zip(plot_names, axs[0]))
-        cls.quickplot_mpl_axes(result_main, result_ref, axes, **kwargs)
+        updater = PlotUpdaterMPL(cls, dict(zip(plot_names, axs[0])), template, **opts)
+        updater.update(result_main=result_main, result_ref=result_ref)
         fig.tight_layout()
-        return axes
+        return updater
 
     @classmethod
-    def quickplot_mpl_axes(cls, result_main: R|None, result_ref: R|None,
-                           axes: Mapping[str, Axes], **kwargs) -> None:
-        """Draw results on the given axes, keyed by plot names from PLOT_NAMES."""
-        raise NotImplementedError(f"{cls.__name__} must implement quickplot_mpl_axes()")
+    def plot_mpl_setup_axes(cls, axes: Mapping[str, Axes], template: R, **opts) -> None:
+        """Set up the given axes (keyed by plot names from PLOT_NAMES), drawing no data: labels,
+        scales, titles, grids.  Turn autoscaling off for an axes whose limits must stay fixed.
+
+        Gets the same plot options as plot_mpl_series()."""
+        raise NotImplementedError(f"{cls.__name__} must implement plot_mpl_setup_axes()")
+
+    @classmethod
+    def plot_mpl_series(cls, result: R, **opts) -> Iterable[PlotSeries]:
+        """The curves to plot for a result, for every plot in PLOT_NAMES.
+
+        Each curve's (plot, key) must identify it across results of the same structure, so
+        that plots can be updated in place.  Subclasses list the plot options they take."""
+        raise NotImplementedError(f"{cls.__name__} must implement plot_mpl_series()")
 
 class _ResultHeader(msgspec.Struct):
     """Just enough of a serialized Result to find out which class to decode it as."""
@@ -369,7 +385,7 @@ class Result(msgspec.Struct, kw_only=True):
         from compyct.util.serialize import format_from_path
         return cls.from_bytes(Path(path).read_bytes(), fmt or format_from_path(path))
 
-    def quickplot_mpl(self, main: Self|None = None, ref: Self|None = None, **kwargs) -> None:
+    def quickplot_mpl(self, main: Self|None = None, ref: Self|None = None, **kwargs) -> PlotUpdaterMPL:
         """Plot the result using matplotlib.
         
         Shortcut for self.testbench_class.quickplot_mpl() 
@@ -380,7 +396,7 @@ class Result(msgspec.Struct, kw_only=True):
         """
         if main is None: main = self
         elif ref is None: ref = self
-        self.testbench_class.quickplot_mpl(result_main=main, result_ref=ref, **kwargs)
+        return self.testbench_class.quickplot_mpl(result_main=main, result_ref=ref, **kwargs)
 
 class TestBenchTemplate[TB: TestBench]:
     def __init__(self, tbclass:type[TB], *args, **kwargs):
