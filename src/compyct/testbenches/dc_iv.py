@@ -103,9 +103,9 @@ class DCSweepTB(TestBench[DCSweepTBResult]):
                     swdict[k] = np.full(n, np.nan)
         return self._make_result(result)
 
-    PLOT_NAMES: ClassVar[tuple[str, ...]] = ('ID',)
-    """The drain current versus the inner sweep voltage."""
-    DEFAULT_YSCALE: ClassVar[str] = 'linear'
+    PLOT_NAMES: ClassVar[tuple[str, ...]] = ('ID_lin', 'ID_log')
+    """The drain current versus the inner sweep voltage, on linear and log axes (the log plot
+    shows the magnitude)."""
 
     @staticmethod
     def _plot_keys(result: DCSweepTBResult, normalize_y: bool) -> tuple[str, str]:
@@ -115,39 +115,39 @@ class DCSweepTB(TestBench[DCSweepTBResult]):
 
     @classmethod
     def plot_mpl_setup_axes(cls, axes: Mapping[str, Axes], template: DCSweepTBResult,
-                            yscale: str|None = None, normalize_y: bool = False) -> None:
-        yscale = yscale or cls.DEFAULT_YSCALE
+                            normalize_y: bool = False) -> None:
         xkey, ykey = cls._plot_keys(template, normalize_y)
-        for ax in axes.values():
-            ax.set_yscale(yscale)
+        for pname, ax in axes.items():
             ax.set_xlabel(xkey)
-            ax.set_ylabel(f'|{ykey}|' if yscale == 'log' else ykey)
+            if pname == 'ID_log':
+                ax.set_yscale('log')
+                ax.set_ylabel(f'|{ykey}|')
+            else:
+                ax.set_ylabel(ykey)
             ax.set_title(template.name)
 
     @classmethod
-    def plot_mpl_series(cls, result: DCSweepTBResult, yscale: str|None = None,
+    def plot_mpl_series(cls, result: DCSweepTBResult,
                         normalize_y: bool = False) -> Iterable[PlotSeries]:
-        """One curve per outer sweep value.
+        """One curve per outer sweep value, on each plot.
 
         Args:
-            yscale: 'linear' or 'log' (which plots the magnitude); None for the class default.
             normalize_y: Plot the width-normalized current.
         """
         import numpy as np
         from compyct.definitions.plotting import PlotSeries
-        yscale = yscale or cls.DEFAULT_YSCALE
         xkey, ykey = cls._plot_keys(result, normalize_y)
         olabel = f'V_{result.outer[0].upper()}'
         for outer_val, r in sorted(result.data.items()):
-            y = np.abs(r[ykey]) if yscale == 'log' else r[ykey]
-            yield PlotSeries('ID', outer_val, r[xkey], y, f'{olabel} = {outer_val:g} V')
+            label = f'{olabel} = {outer_val:g} V'
+            yield PlotSeries('ID_lin', outer_val, r[xkey], r[ykey], label)
+            yield PlotSeries('ID_log', outer_val, r[xkey], np.abs(r[ykey]), label)
 
 
 class DCIdVg(DCSweepTB):
     DEFAULT_MAPPING = {'g':'gate', 'd':'drain', 'b':'gnd', 's':'gnd'}
     inner = 'gate'
     outer = 'drain'
-    DEFAULT_YSCALE = 'log'
 
     def __init__(self, name:str, sweep_plan: SweepPlan,
                     biases: Mapping[str, str|float]=DEFAULT_MAPPING, pol='n',
@@ -159,7 +159,6 @@ class DCIdVd(DCSweepTB):
     DEFAULT_MAPPING = {'g':'gate', 'd':'drain', 'b':'gnd', 's':'gnd'}
     inner = 'drain'
     outer = 'gate'
-    DEFAULT_YSCALE = 'linear'
 
     def __init__(self, name:str, sweep_plan: SweepPlan,
                     biases: Mapping[str, str|float]=DEFAULT_MAPPING, pol='n',
