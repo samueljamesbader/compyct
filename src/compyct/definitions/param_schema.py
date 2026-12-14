@@ -41,6 +41,21 @@ class ParamPlace(StrEnum):
     MODEL = auto()
     INSTANCE = auto()
 
+class ParamValidationError(ValueError):
+    """Base class for errors found when validating a parameter value."""
+
+class UnknownParamError(ParamValidationError):
+    """The parameter name is not in the schema."""
+
+class ParamTypeError(ParamValidationError):
+    """The value is not of the parameter's dtype."""
+
+class ParamBoundsError(ParamValidationError):
+    """The value lies outside the parameter's lower/upper bounds."""
+
+class ParamExcludedError(ParamValidationError):
+    """The value equals the parameter's excluded value."""
+
 @dataclass(slots=True, frozen=True, kw_only=True)
 class ParamDef:
     """Describe one parameter in a :class:`ParamSchema`.
@@ -161,6 +176,45 @@ class ParamSchema():
     def get_dtype(self, param:str) -> type[float|int|str]:
         """Return the runtime type accepted for a parameter's values."""
         return self._pdict[param].dtype
+
+    def validate(self, param:str, value:Any) -> None:
+        """Check *value* against the schema's rules for *param*.
+
+        Raises:
+            UnknownParamError: If *param* is not in the schema.
+            ParamTypeError: If *value* is not of the parameter's dtype.
+            ParamBoundsError: If *value* is below the lower or above the upper bound.
+            ParamExcludedError: If *value* equals the parameter's excluded value.
+
+        All of these are :class:`ValueError` subclasses.
+
+        Example:
+            >>> schema = ParamSchema("device", {
+            ...     "nf": {"default": 2, "dtype": int, "lower": 1, "upper": 8, "exc": 3}})
+            >>> schema.validate("nf", 4)
+            >>> for name, v in [("nf", "4"), ("nf", 0), ("nf", 9), ("nf", 3), ("zz", 4)]:
+            ...     try: schema.validate(name, v)
+            ...     except ValueError as exc: print(type(exc).__name__)
+            ParamTypeError
+            ParamBoundsError
+            ParamBoundsError
+            ParamExcludedError
+            UnknownParamError
+        """
+        if param not in self:
+            raise UnknownParamError(f"Unknown parameter {param}")
+        pdef=self._pdict[param]
+        if not isinstance(value,pdef.dtype):
+            raise ParamTypeError(f"Incorrect type for parameter {param}: "
+                                 f"expected {pdef.dtype}, got {type(value)}")
+        if isinstance(value, (float, int)):
+            # Bounds are treated as inclusive for now.
+            if pdef.lower is not None and value<pdef.lower:
+                raise ParamBoundsError(f"Parameter {param}={value!r} is below its lower bound {pdef.lower}")
+            if pdef.upper is not None and value>pdef.upper:
+                raise ParamBoundsError(f"Parameter {param}={value!r} is above its upper bound {pdef.upper}")
+            if pdef.exc is not None and value==pdef.exc:
+                raise ParamExcludedError(f"Parameter {param} may not take the excluded value {pdef.exc}")
 
     def get_place(self, param:str) -> ParamPlace:
         """Return whether a parameter is model- or instance-scoped."""
@@ -568,7 +622,7 @@ class ParamPatch[PS:ParamSchema](frozendict[str, float|int|str]):
     s: _TypedDictView[str]
     """Convenience: patch.s[param]=patch[param], typed-annotated as a str (not dynamically checked)."""
 
-    def __new__(cls, param_schema:PS, *args, **kwargs):
+    def __new__(cls, param_schema:PS, *args, parampatch_pre_validated:Any=False, **kwargs):
         """Create a patch, validating parameter names and value types.
 
         Args:
@@ -577,19 +631,16 @@ class ParamPatch[PS:ParamSchema](frozendict[str, float|int|str]):
             **kwargs: Parameter values to include in the patch.
 
         Raises:
-            ValueError: If a name is unknown or a value has the wrong type.
+            ParamValidationError: (a :class:`ValueError`) If a name is unknown,
+                or a value has the wrong type, is out of bounds, or is excluded.
         """
         self = super().__new__(cls, *args, **kwargs)
         object.__setattr__(self,'param_schema',param_schema)
         object.__setattr__(self,'f',_TypedDictView(self))
         object.__setattr__(self,'i',_TypedDictView(self))
         object.__setattr__(self,'s',_TypedDictView(self))
-        for k,v in self.items():
-            if k not in param_schema:
-                raise ValueError(f"Unknown parameter {k}")
-            if not isinstance(v,param_schema.get_dtype(k)):
-                raise ValueError(f"Incorrect type for parameter {k}: expected {param_schema.get_dtype(k)}, got {type(v)}")
-            # TODO: Validate against any additional constraints defined in the schema.
+        if not parampatch_pre_validated:
+            for k,v in self.items(): param_schema.validate(k,v)
         return cast(ParamPatch[PS], self)
 
     def __getitem__(self, key:str) -> float|int|str:
@@ -627,11 +678,12 @@ class ParamPatch[PS:ParamSchema](frozendict[str, float|int|str]):
             >>> (patch | {"length": 2e-6})["length"]
             2e-06
         """
-        if isinstance(other, ParamPatch):
-            translated_other:dict|ParamPatch[PS]=other.translated_to(self.param_schema, affected_only=affected_only)
-            return ParamPatch(self.param_schema,**{**self, **translated_other})
-        else:
-            return ParamPatch(self.param_schema,**{**self, **other})
+        other_in_ps = other if not isinstance(other, ParamPatch) else\
+            other.translated_to(self.param_schema, affected_only=affected_only)
+        validated_other = other_in_ps if isinstance(other_in_ps,ParamPatch) else \
+            ParamPatch(self.param_schema,**other_in_ps)
+        return ParamPatch(self.param_schema,**{**self, **validated_other},
+                          parampatch_pre_validated=True)
     def __ror__(self, other:Self|Mapping, affected_only: bool = True): # type:ignore
         """Convenience syntax for with_updates.
 
@@ -640,11 +692,12 @@ class ParamPatch[PS:ParamSchema](frozendict[str, float|int|str]):
         otherwise this patch's schema. This intentionally overrides
         :class:`frozendict`'s behavior of preserving the left operand's type.
         """
-        if isinstance(other, ParamPatch):
-            translated_self:dict|ParamPatch[PS]=self.translated_to(other.param_schema, affected_only=affected_only)
-            return ParamPatch(other.param_schema,**{**other, **translated_self})
-        else:
-            return ParamPatch(self.param_schema,**{**other, **self})
+        self_in_ps = self if not isinstance(other,ParamPatch) else \
+            self.translated_to(other.param_schema, affected_only=affected_only)
+        validated_other = other if isinstance(other, ParamPatch) else \
+            ParamPatch(self.param_schema,**other)
+        return ParamPatch(self.param_schema,**{**validated_other, **self_in_ps},
+                          parampatch_pre_validated=True)
 
     def with_updates(self, other:ParamPatch[PS]|dict, affected_only: bool = True):
         """Return a patch with *other* overlaid, translating it if needed.
@@ -731,8 +784,12 @@ class ParamPatch[PS:ParamSchema](frozendict[str, float|int|str]):
         """
         model_keys=self.param_schema.get_model_params()
         inst_keys=self.param_schema.get_instance_params()
-        modl_params=ParamPatch(self.param_schema,**{k:v for k,v in self.items() if k in model_keys})
-        inst_params=ParamPatch(self.param_schema,**{k:v for k,v in self.items() if k in inst_keys})
+        modl_params=ParamPatch(self.param_schema,
+           **{k:v for k,v in self.items() if k in model_keys},
+           parampatch_pre_validated=True)
+        inst_params=ParamPatch(self.param_schema,
+           **{k:v for k,v in self.items() if k in inst_keys},
+           parampatch_pre_validated=True)
         return modl_params,inst_params
 
     def save(self, file_path: PathLike|str):
