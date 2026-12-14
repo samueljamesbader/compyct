@@ -22,8 +22,8 @@ to check the testbenches against the analytical model in
 | `gtrap` | model | 0.02 | | Trap-induced threshold shift factor |
 | `fnscale` | model | 1.0 | A²/(Hz·V) | Flicker noise PSD at 1 Hz, per volt of $V_{GS}$ |
 | `cgd0` | model | 0 | F | Constant gate-drain capacitance |
-| `rg` | model | 0 | Ω | Gate resistance (thermal noise included) |
-| `gamma` | model | 0 | | Channel thermal noise factor |
+| `rg` | model | 1e-3 | Ω | Gate resistance (thermal noise included) |
+| `gamma` | model | 1 | | Channel thermal noise factor |
 
 The thermal voltage is $\phi_t = k_B T / q$.
 

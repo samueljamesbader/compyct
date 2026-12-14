@@ -317,15 +317,20 @@ def assert_flicker_match(sim, ana):
 def test_flicker_matches_analytic(txmod, dut, analytic):
     """Drain-voltage noise, gain and gate-referred noise over a grid of (VG, VD) match the
     analytical model, including the traps below their corner frequency.  Well above it,
-    Svin = fnscale*VGS/(f*gm^2), as in the old framework's LFNoise."""
+    Svin = fnscale*VGS/(f*gm^2) + 4kT*gamma/gm: the old framework's LFNoise plus channel
+    thermal noise."""
+    from scipy.constants import Boltzmann as kb
     tb = make_flicker_tb()
     sim = tb.run_isolated_sim(dut, txmod)
     assert_flicker_match(sim, analytic.eval_testbench(tb))
-    # Well above the trap corner, the gate-referred noise is the old LFNoise svg
+    # Well above the trap corner, the gate-referred noise is the old LFNoise svg plus thermal
     hf = sim.freq > 1e5
+    T = 27 + 273.15
     for (vd, vg), s in sim.data.items():
-        gm = analytic.GM(VD=vd, VG=vg, VS=0, VB=0, T=27 + 273.15, traps_move=False)
-        np.testing.assert_allclose(s['Svin'][hf], analytic.patch.f['fnscale']*vg/sim.freq[hf]/gm**2,
+        gm = analytic.GM(VD=vd, VG=vg, VS=0, VB=0, T=T, traps_move=False)
+        np.testing.assert_allclose(s['Svin'][hf],
+                                   analytic.patch.f['fnscale']*vg/sim.freq[hf]/gm**2
+                                   + 4*kb*T*analytic.patch.f['gamma']/gm,
                                    rtol=RTOL)
 
 
@@ -410,12 +415,12 @@ def test_flicker_gate_resistance(txmod, dut, analytic):
 
 @pytest.mark.parametrize("temp_C", [27, 85])
 def test_gate_resistance_thermal_noise(txmod, dut, analytic, temp_C):
-    """With negligible flicker noise, at high frequency the gate-referred noise is the gate
-    resistance's thermal noise, 4kT*rg, plus the drain noise referred through the gain."""
+    """With negligible drain noise (flicker and channel thermal), at high frequency the
+    gate-referred noise is the gate resistance's thermal noise, 4kT*rg."""
     from scipy.constants import Boltzmann as kb
     from compyct.examples.trivial_xtor_defs import TrivialXtor
     from compyct.testbenches.noise import XtorVDriveFlickerTB
-    patch = {'rg': RG, 'fnscale': 1e-30}
+    patch = {'rg': RG, 'fnscale': 1e-30, 'gamma': 0.0}
     tb = XtorVDriveFlickerTB("Thermal", freq_sweep=[1e6, 1e8, 1e9, 1e10], temp_C=temp_C,
                              sweep_plan=RectangularSweepPlan(slice(.5, 1, .5), [1], names=('gate', 'drain')))
     sim = tb.run_isolated_sim(dut, txmod, override_mparams=patch)
@@ -471,8 +476,8 @@ def test_repeater_alter_before_first_run(txmod, dut, analytic, temp_C):
 NF_FREQS = [1e6, 1e8, 1e9, 1e10]
 NF_PLAN = RectangularSweepPlan(slice(.5, 1, .5), [.5, 1], names=('gate', 'drain'))
 NF_PATCH = {'rg': 1e4, 'fnscale': 1e-16, 'gamma': 1.0}
-"""Comparable rg thermal and drain flicker noise over NF_FREQS, so neither dominates.  With
-either alone the noise parameters are degenerate (Gopt -> 0, see docs/source/noise_math.md).
+"""Comparable rg thermal and drain noise over much of NF_FREQS.
+With either zeroed the noise parameters are degenerate (Gopt -> 0, see docs/source/noise_math.md).
 The channel thermal noise overtakes the flicker within NF_FREQS, so both drain noises count."""
 
 def make_nf_tb(plan: SweepPlan = NF_PLAN, **kwargs):
