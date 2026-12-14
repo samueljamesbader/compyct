@@ -97,11 +97,11 @@ class InstanceParams: pass
 class XtorInstanceParams:
     def norm_width(self) -> float|None: ...
 
-class Model[PS: ParamSchema]:
+class Model[PS: ParamSchema = ParamSchema]:
     def __init__(self, model_name: str, term_order: list[str], param_schema: PS):
         self.model_name = model_name
         self.term_order = term_order
-        self.param_schema: PS = param_schema
+        self.param_schema: Final[PS] = param_schema
 
     def add_to_circuit(self, circuit: Circuit, netmap: dict[str,str],
                        iparams: ParamPatchLike, override_mparams: ParamPatchLike = {},
@@ -207,7 +207,7 @@ class PDUT[PS: ParamSchema](DUT):
     def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], model: Model,
                        override_mparams: ParamPatchLike = {}) -> AlterableStructure:
         return model.add_to_circuit(circuit, netmap, self.iparams, override_mparams=override_mparams)
-class XtorDUT[PS: XtorParamSchema](PDUT):
+class XtorDUT[PS: XtorParamSchema = XtorParamSchema](PDUT):
     def norm_width(self) -> float|None:
         return self.iparams.param_schema.norm_width(self.iparams)
 

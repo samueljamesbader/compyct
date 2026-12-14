@@ -10,8 +10,8 @@ if TYPE_CHECKING:
     from compyct.definitions.testbench import XtorParamSchema
     from compyct.definitions.testbench import Result, TestBench
 
-_txmod: XtorVaModel|None = None
-def get_trivial_xtor_model() -> XtorVaModel:
+_txmod: XtorVaModel[XtorParamSchema]|None = None
+def get_trivial_xtor_model() -> XtorVaModel[XtorParamSchema]:
     global _txmod
     if _txmod is None:
         from importlib import resources

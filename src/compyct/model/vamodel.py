@@ -61,7 +61,7 @@ def add_va_to_circuit(circuit: Circuit, vafile: PathLike,
     circuit._models[model_name]=VaModelModel(model_name, model_type, **override_mparams)
     
 
-class VaModel[PS: ParamSchema](Model):
+class VaModel[PS: ParamSchema](Model[PS]):
     def __init__(self, model_name: str, model_type: str, vafile: Path, term_order: list[str],
                  prefix: str, param_schema: PS, osdifile: Path|None):
         super().__init__(model_name=model_name, term_order=term_order, param_schema=param_schema)
@@ -140,7 +140,7 @@ class VaModel[PS: ParamSchema](Model):
 
 
 from compyct.definitions.testbench import Model, XtorParamSchema
-class XtorVaModel[PS: XtorParamSchema](VaModel):
+class XtorVaModel[PS: XtorParamSchema = XtorParamSchema](VaModel[PS]):
     """VaModel, but type-annotated for XtorParamSchema"""
     @classmethod
     def from_va_file(cls, vapath: Path, ps_yaml: YAMLLike|None = None,
