@@ -159,6 +159,11 @@ class VacaskRepeater(Repeater):
         self._interp.defaultElaboration(self._s)
 
         # TODO: Vacask defines plural e.g. setInstanceParameters which may be faster
+        # it's not obvious that it would be though.  Some quick testing
+        # (scratch/ideas-to-revisit/set-parameters-plural) on small circuits
+        # found the alter-time is already pretty cheap versus the analysis
+        # even at ~100 parameters.  If it needs to be cheaper, dropping the getter
+        # check could save ~40%.
         setter,getter = (self._cir.setInstanceParameter, self._cir.instanceParameter)\
                 if instance_or_model == 'instance'\
             else (self._cir.setModelParameter, self._cir.modelParameter)
