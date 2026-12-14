@@ -94,20 +94,21 @@ class SimplifierSubCircuitModel(SubcircuitModel):
 
 if __name__ == '__main__':
     from compyct.examples.trivial_xtor_defs import get_trivial_xtor_model
-    from compyct.definitions.testbench import XtorDUT
+    from compyct.definitions.testbench import XtorDUT, XtorModel
     from compyct.testbenches.dc_iv import DCIdVd
     from compyct.definitions.sweep import RectangularSweepPlan
     from compyct.definitions.param_schema import ParamDef, ParamPlace
+    from typing import cast
     import dotenv; dotenv.load_dotenv()
 
     txmod = get_trivial_xtor_model()
-    simpmod = SimplifierSubCircuitModel(core_model=txmod,
+    simpmod = cast(XtorModel,SimplifierSubCircuitModel(core_model=txmod,
           new_params={'vknee':
                 ParamDef(default=.2,place=ParamPlace.MODEL,dtype=float,
                          units='V',description='knee voltage')},
           transformations={'u0': 'vs*l/vknee'},
           ps_kwargs={'norm_width_expr':'w'}
-          )
+          ))
     dut=XtorDUT({'l':2e-6,'vknee': 0.1},ref=simpmod)
     #dut=XtorDUT({'l':2e-6},ref=simpmod)
     

@@ -1,11 +1,12 @@
 """Check testbenches by simulating trivial_xtor and comparing against its analytical model."""
+from typing import cast
 import os
 
 import numpy as np
 import pytest
 
 from compyct.definitions.sweep import RectangularSweepPlan, SweepPlan
-from compyct.definitions.testbench import Result, XtorDUT
+from compyct.definitions.testbench import Result, XtorDUT, XtorModel
 from compyct.testbenches.dc_iv import DCIdVd, DCIdVg, DCSweepTBResult
 
 # Environment (incl. .env) is loaded by the repo-root conftest.py
@@ -174,11 +175,11 @@ def test_spar_cgd_internal_vs_external(txmod, dut, analytic):
                 f"cgd0 had no effect on {key} at (VD,VG)={bias}"
 
     # trivial_xtor with cgd0=0, wrapped with an external 1fF g-d capacitor
-    wrapped = SimplifierSubCircuitModel(core_model=txmod,
+    wrapped = cast(XtorModel,SimplifierSubCircuitModel(core_model=txmod,
         new_params={'cgdext': ParamDef(default=1e-15, place=ParamPlace.MODEL, dtype=float,
                                        units='F', description="External g-d capacitance")},
         transformations={}, embedding=ShuntEmbedding({('g', 'd'): ('Cgdext', 'cgdext')}),
-        ps_kwargs={'norm_width_expr': 'w'})
+        ps_kwargs={'norm_width_expr': 'w'}))
     wdut = XtorDUT(dict(dut.iparams), ref=wrapped)
     repeater = tb.get_repeater(wdut, wrapped, override_mparams={'cgd0': 0.0})
     assert_spar_match(repeater.run_analyses(), ana(1e-15))

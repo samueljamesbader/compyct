@@ -180,6 +180,10 @@ class Model[PS: ParamSchema = ParamSchema]:
             return ModelFromFunc()
         return build_model
 
+class XtorModel[PS: XtorParamSchema = XtorParamSchema](Model[PS]):
+    def get_dut(self, iparams:ParamPatchLike[PS] = {}) -> XtorDUT[PS]:
+        return XtorDUT(iparams=iparams,ref=self)
+
 class DUT:
     """A DUT represents a particular device to be tested."""
     def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], model: Model,
@@ -188,7 +192,7 @@ class DUT:
     
 class PDUT[PS: ParamSchema](DUT):
     iparams: ParamPatch[PS]
-    def __init__(self, iparams: ParamPatchLike, ref:ParamSchema|Model|None=None):
+    def __init__(self, iparams: ParamPatchLike[PS], ref:PS|Model[PS]|None=None):
         """A parameterized DUT.
 
         A parameterized DUT is defined by its instance parameters in the form of a ParamPatch.
@@ -207,7 +211,7 @@ class PDUT[PS: ParamSchema](DUT):
     def add_to_circuit(self, circuit: Circuit, netmap: dict[str, str], model: Model,
                        override_mparams: ParamPatchLike = {}) -> AlterableStructure:
         return model.add_to_circuit(circuit, netmap, self.iparams, override_mparams=override_mparams)
-class XtorDUT[PS: XtorParamSchema = XtorParamSchema](PDUT):
+class XtorDUT[PS: XtorParamSchema = XtorParamSchema](PDUT[PS]):
     def norm_width(self) -> float|None:
         return self.iparams.param_schema.norm_width(self.iparams)
 
