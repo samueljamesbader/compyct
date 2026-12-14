@@ -110,8 +110,29 @@ class VaModel[PS: ParamSchema](Model):
     @classmethod
     def from_va_file(cls, vapath: Path, ps_yaml: YAMLLike|None = None,
                      prefix: str = "", ps_cls: type[PS]=ParamSchema, ps_kwargs: dict = {},
-                     module_name: str|None = None) -> Self:
+                     module_name: str|None = None, safe_only: bool = True) -> Self:
+        """Build a VaModel from a Verilog-A file.
+
+        If safe_only, leaves out of the ParamSchema every parameter that the current simulator
+        can't reliably alter in a Repeater (see tests/test_alter_edgecases.py): those whose default
+        is not a literal (e.g. depends on another parameter), and those appearing inside a
+        $param_given() anywhere in vapath (included files are not searched).  Parameters whose
+        default couldn't be read from the Verilog-A are also left out, as they can't be checked.
+        """
         vams=VaModelSource(vapath=vapath, ps_yaml=ps_yaml, module_name=module_name)
+        if safe_only:
+            from compyct.util.numbers import strnum2flt
+            param_given = set(re.findall(r'\$param_given\s*\(\s*(\w+)\s*\)', Path(vams.vapath).read_text()))
+            def is_literal(expr: str) -> bool:
+                expr = expr.strip()
+                if len(expr) >= 2 and expr[0] == expr[-1] == '"': return True
+                try: strnum2flt(expr, flavor='veriloga'); return True
+                except (ValueError, KeyError): return False
+            def is_safe(name: str, info: dict[str,Any]) -> bool:
+                if name in param_given: return False
+                if 'default_expr' in info: return is_literal(info['default_expr'])
+                return 'default' in info  # e.g. $mfactor, or a default given by ps_yaml
+            vams.pdict = {k:v for k,v in vams.pdict.items() if is_safe(k,v)}
         ps=ps_cls(vams.model_type,vams.pdict, **ps_kwargs)
         return cls(model_name=vams.model_type,model_type=vams.model_type, vafile=vams.vapath,
                        term_order=vams.terminals, prefix=vams.prefix, param_schema=ps, osdifile=vams.osdi)
@@ -124,9 +145,10 @@ class XtorVaModel[PS: XtorParamSchema](VaModel):
     @classmethod
     def from_va_file(cls, vapath: Path, ps_yaml: YAMLLike|None = None,
                      prefix: str = "", ps_cls: type[PS]=XtorParamSchema, ps_kwargs: dict = {},
-                     module_name: str|None = None) -> Self:
+                     module_name: str|None = None, safe_only: bool = True) -> Self:
         return super().from_va_file(vapath=vapath, ps_yaml=ps_yaml,
-                             prefix=prefix, ps_cls=ps_cls, ps_kwargs=ps_kwargs, module_name=module_name)
+                             prefix=prefix, ps_cls=ps_cls, ps_kwargs=ps_kwargs, module_name=module_name,
+                             safe_only=safe_only)
     
 
 class VaModelSource():
@@ -138,6 +160,13 @@ class VaModelSource():
             = self.read_info_from_osdi_and_va(vapath=vapath, module_name=module_name)
         self.pdict['$mfactor']|= {'default': 1, 'dtype': int, 'place': ParamPlace.INSTANCE}
 
+        if ps_yaml is not None:
+            from compyct.util.misc_util import as_yaml_dict
+            yd=as_yaml_dict(ps_yaml)
+            for param, ps_info in yd['params'].items():
+                if param not in self.pdict: raise ValueError(f"Unknown parameter {param} in {ps_yaml}")
+                else: self.pdict[param]|=ps_info
+
         from compyct.util.numbers import strnum2flt
         for name, info in self.pdict.items():
             for bound in ('lower', 'upper', 'exc'):
@@ -147,7 +176,7 @@ class VaModelSource():
                     if info['dtype'] is int:
                         info[bound] = None if value in ('inf', '-inf') else int(value) # No integer representation
                     elif info['dtype'] is float:
-                        info[bound] = strnum2flt(value)
+                        info[bound] = strnum2flt(value, flavor='veriloga')
                     elif info['dtype'] is str:
                         raise NotImplementedError("Unclear how to handle string parameter bounds")
                     else: raise NotImplementedError(f"Unknown type {info['dtype']}. ")
@@ -155,13 +184,6 @@ class VaModelSource():
                     raise NotImplementedError(f"For now, bounds must be specified as literal values. "\
                                               f"Verilog allows bounds to be expressions; Compyct does not yet. "\
                                               f"Trouble with parameter {name}, {bound} = {value}")
-
-        if ps_yaml is not None:
-            from compyct.util.misc_util import as_yaml_dict
-            yd=as_yaml_dict(ps_yaml)
-            for param, ps_info in yd['params'].items():
-                if param not in self.pdict: raise ValueError(f"Unknown parameter {param} in {ps_yaml}")
-                else: self.pdict[param]|=ps_info
 
         #self._param_schema=ParamSchema(self.model_type, pdict=pdict)
         self.prefix = prefix

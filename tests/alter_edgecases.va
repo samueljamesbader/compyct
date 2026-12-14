@@ -1,0 +1,48 @@
+`include "disciplines.vams"
+
+// Test module for altering parameters
+// Good for catching edge cases with parameter alteration, $param_given, and defaults.
+//
+// Every parameter X controls two terminals, X_val and X_pg.
+// Both terminals are just a current source:
+//   I(X_val, lo) <+ X                    -- the value the model is actually using
+//   I(X_pg,  lo) <+ $param_given(X)      -- 1 if X counts as given, else 0
+// Usage: Connect a 1V source to each terminal and gnd to lo and read the currents.
+//
+// Cases covered:
+//   a  model    real     static default
+//   b  model    real     default depends on a model parameter (2*a)
+//   c  instance real     static default 
+//   d  instance real     default depends on a model parameter (10*a)
+//   e  model    integer  static default
+//   f  model    string   static default  (*_val reads 1A iff f=="y")
+// Defaults are chosen so each *_val current is distinct.
+
+module alter_edgecases(a_val, a_pg, b_val, b_pg, c_val, c_pg,
+                       d_val, d_pg, e_val, e_pg, f_val, f_pg, lo);
+    inout a_val, a_pg, b_val, b_pg, c_val, c_pg, d_val, d_pg, e_val, e_pg, f_val, f_pg, lo;
+    electrical a_val, a_pg, b_val, b_pg, c_val, c_pg, d_val, d_pg, e_val, e_pg, f_val, f_pg, lo;
+
+                        parameter real    a = 1.0;
+                        parameter real    b = 2*a;
+    (*type="instance"*) parameter real    c = 3.0;
+    (*type="instance"*) parameter real    d = 10*a;
+                        parameter integer e = 5;
+                        parameter string  f = "x";
+
+analog begin
+    I(a_val, lo) <+ a;
+    I(a_pg,  lo) <+ $param_given(a);
+    I(b_val, lo) <+ b;
+    I(b_pg,  lo) <+ $param_given(b);
+    I(c_val, lo) <+ c;
+    I(c_pg,  lo) <+ $param_given(c);
+    I(d_val, lo) <+ d;
+    I(d_pg,  lo) <+ $param_given(d);
+    I(e_val, lo) <+ e;
+    I(e_pg,  lo) <+ $param_given(e);
+    I(f_val, lo) <+ ((f == "y") ? 1.0 : 0.0);
+    I(f_pg,  lo) <+ $param_given(f);
+end
+
+endmodule

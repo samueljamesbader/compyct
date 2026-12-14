@@ -164,6 +164,7 @@ class VacaskRepeater(Repeater):
             else (self._cir.setModelParameter, self._cir.modelParameter)
 
         for p,v in alterations.items():
+            if v is None: raise NotImplementedError("'Unsetting' a parameter is not yet supported")
             if not setter(name, p, Value(v), self._s):
                 raise ValueError(f"Something went wrong setting {p} = {v}: {self._s.message()}")
             if not getter(name, p)[0]: raise ValueError(f"Unspecified error while setting {p} = {v}")

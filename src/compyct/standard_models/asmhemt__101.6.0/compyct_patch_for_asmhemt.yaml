@@ -1,0 +1,9 @@
+# Compyct patches to the parameter info read from asmhemt.va (pass as ps_yaml).
+params:
+  nf:
+    # ASMHEMT declares this as 1.0 even though nf is an integer parameter
+    lower: 1
+  tnom:
+    # Not a model issue: ASMHEMT declares this as -`P_CELSIUS0, which is fine Verilog-A, but
+    # Compyct can't evaluate bound expressions yet.  Remove once Compyct handles expressions.
+    lower: -273.15

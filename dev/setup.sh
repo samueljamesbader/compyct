@@ -28,6 +28,10 @@ if [ ! -d packages/VACASK ]; then
     git clone https://codeberg.org/arpadbuermen/VACASK.git packages/VACASK
 fi
 
+if [ ! -d packages/OpenVAF ]; then
+    git clone https://github.com/samueljamesbader/OpenVAF.git packages/OpenVAF
+fi
+
 # VACASK is installed from a prebuilt wheel (see [tool.uv.sources] in pyproject.toml)
 if ! ls wheelhouse/repaired/vacask-*.whl >/dev/null 2>&1; then
     echo "Error: no VACASK wheel found in wheelhouse/repaired/." >&2
