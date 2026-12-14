@@ -1,0 +1,14 @@
+params:
+  l: {'category': 'instance'}
+  w: {'category': 'instance'}
+  n: {'category': 'subthreshold'}
+  cg: {'category': 'capacitance'}
+  u0: {'category': 'on-state'}
+  vs: {'category': 'on-state'}
+  vt0: {'category': 'on-state'}
+  gtrap: {'category': 'trap'}
+  ttrap: {'category': 'trap'}
+  fnscale: {'category': 'noise'}
+  cgd0: {'category': 'capacitance'}
+  rg: {'category': 'resistance'}
+  gamma: {'category': 'noise'}

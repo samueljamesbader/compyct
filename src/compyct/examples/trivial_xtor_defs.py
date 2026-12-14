@@ -17,8 +17,10 @@ def get_trivial_xtor_model() -> XtorVaModel:
         from importlib import resources
         from compyct.model.vamodel import XtorVaModel
         # TODO: vapath search path 
-        with resources.as_file(resources.files("compyct.examples")/"trivial_xtor.va") as file_path:
-            _txmod = XtorVaModel.from_va_file(vapath=file_path, ps_kwargs=dict(norm_width_expr='w'))
+        with resources.as_file(resources.files("compyct.examples")) as trivial_parent_path:
+            _txmod = XtorVaModel.from_va_file(vapath=trivial_parent_path/"trivial_xtor.va",
+                  ps_kwargs=dict(norm_width_expr='w'),
+                  ps_yaml=trivial_parent_path/"trivial_xtor.schema.yaml")
     return _txmod
 
 type TrapState = dict[str,float]|None
