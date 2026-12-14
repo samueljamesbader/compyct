@@ -12,7 +12,7 @@ from compyct.simulation.repeater import Repeater
 if TYPE_CHECKING:
     from compyct.util.inspice_util import VacaskSimulation
     from InSpice.Spice.Vacask.Simulator import VacaskSimulator
-    from compyct.definitions.testbench import AlterableStructure, ConnectedTestBench
+    from compyct.definitions.testbench import AlterableStructure, ConnectedTestBench, TestBench
 
 _module_logger = logging.getLogger(__name__)
 
@@ -84,11 +84,11 @@ def get_vacaskpy_setup():
 
 
 
-class VacaskRepeater(Repeater):
+class VacaskRepeater[TB:TestBench=TestBench](Repeater[TB]):
 
     _logger = _module_logger.getChild('VacaskRepeater')
 
-    def __init__(self, ctb: ConnectedTestBench, simulation: VacaskSimulation,
+    def __init__(self, ctb: ConnectedTestBench[TB], simulation: VacaskSimulation,
                  alterable_structure: AlterableStructure):
         super().__init__(ctb, simulation, alterable_structure)
         self._tmp_dir = get_vacaskpy_setup().path

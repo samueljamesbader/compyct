@@ -8,7 +8,7 @@ if TYPE_CHECKING:
     from InSpice.Probe.WaveForm import Analysis
     from compyct.definitions.testbench import TestBench, Result
 
-class Repeater[TB:TestBench]():
+class Repeater[TB:TestBench=TestBench]():
     def __init__(self, ctb: ConnectedTestBench[TB], simulation: Simulation,
                  alterable_structure: AlterableStructure):
         self.ctb: Final = ctb
@@ -32,7 +32,7 @@ class Repeater[TB:TestBench]():
             afunc = self.alter_instance if plc==ParamPlace.INSTANCE else self.alter_model
             afunc(":".join(addr).lower(), **{k:v for k,v in kwargs.items() if k in params})
 
-    def run_analyses[R: Result](self: Repeater[TestBench[R]]) -> R:
+    def run_analyses[R: Result=Result](self: Repeater[TestBench[R]]) -> R:
         return self.ctb.process_raw_simulation_result(self.run_analyses_raw())
 
     def run_analyses_raw(self) -> dict[str,Analysis]:

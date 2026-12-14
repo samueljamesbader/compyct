@@ -323,11 +323,11 @@ class FittingViewGUI(QMainWindow):
         self.tabs = QTabWidget()
         self.plot_flows: dict[str, PlotFlow] = {}
         self.updaters: dict[tuple[str, str], PlotUpdaterMPL] = {}
-        """The plot updater of each testbench, keyed by (tab, testbench name)."""
-        for tab_name, tbs in view.testbenches_by_tab.items():
+        """The plot updater of each testbench in each tab, keyed by (tab, tb_id)."""
+        for tab_name, tb_ids in view.tab_contents.items():
             flow = self.plot_flows[tab_name] = PlotFlow()
-            for tb_name, ctbv in tbs.items():
-                self.updaters[(tab_name, tb_name)] = _add_testbench_plots(flow, ctbv)
+            for tb_id in tb_ids:
+                self.updaters[(tab_name, tb_id)] = _add_testbench_plots(flow, view.testbenches[tb_id])
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             # Always on, so the scrollbar appearing doesn't narrow the flow and reflow it again
@@ -348,7 +348,7 @@ class FittingViewGUI(QMainWindow):
 
     @property
     def current_tab(self) -> str:
-        return list(self.view.testbenches_by_tab)[self.tabs.currentIndex()]
+        return list(self.view.tab_contents)[self.tabs.currentIndex()]
 
     def _on_tab_changed(self, index: int) -> None:
         if index < 0:

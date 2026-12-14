@@ -279,7 +279,7 @@ class TestBench[R: Result]:
     def process_raw_simulation_result(self, raw_result: RawResult, dut: DUT) -> R:
         raise NotImplementedError("TestBench must implement process_raw_simulation_result()")
 
-    def get_repeater(self, dut: DUT, model: Model, override_mparams: ParamPatchLike = {}) -> Repeater[Self]:
+    def get_repeater(self:TestBench[R], dut: DUT, model: Model, override_mparams: ParamPatchLike = {}) -> Repeater[TestBench[R]]:
         return self.with_DUT(dut).get_repeater(model, override_mparams=override_mparams)
     
     def run_isolated_sim(self, dut: DUT, model: Model, override_mparams: ParamPatchLike = {}) -> R:
@@ -398,15 +398,15 @@ class Result(msgspec.Struct, kw_only=True):
         elif ref is None: ref = self
         return self.testbench_class.quickplot_mpl(result_main=main, result_ref=ref, **kwargs)
 
-class TestBenchTemplate[TB: TestBench]:
+class TestBenchTemplate[TB: TestBench = TestBench]:
     def __init__(self, tbclass:type[TB], *args, **kwargs):
         self.tbclass = tbclass
         self.args = args
         self.kwargs = kwargs
-    def bind(self, data: BenchData) -> ConnectedTestBench[TB]:
+    def bind[R:Result=Result](self: TestBenchTemplate[TestBench[R]], data: BenchData) -> ConnectedTestBench[TestBench[R]]:
         return self.tbclass.like_data(data, *self.args, **self.kwargs).with_DUT(data.dut)
 
-class ConnectedTestBench[TB: TestBench]:
+class ConnectedTestBench[TB: TestBench = TestBench]:
     def __init__(self, testbench: TB, dut: DUT):
         self.testbench: Final = testbench
         self.dut = dut
@@ -418,7 +418,7 @@ class ConnectedTestBench[TB: TestBench]:
     def process_raw_simulation_result[R:Result](self: ConnectedTestBench[TestBench[R]], raw_result: RawResult) -> R:
         return self.testbench.process_raw_simulation_result(raw_result, dut=self.dut)
 
-    def get_repeater(self, model: Model, override_mparams: ParamPatchLike = {}) -> Repeater[TB]:
+    def get_repeater[R:Result=Result](self: ConnectedTestBench[TestBench[R]], model: Model, override_mparams: ParamPatchLike = {}) -> Repeater[TestBench[R]]:
         from compyct.simulation.repeater import Repeater
         simulation, alts = self.get_simulation(model, override_mparams=override_mparams)
         return Repeater.get_repeater(self, simulation, alts)
@@ -439,10 +439,13 @@ class ConnectedTestBench[TB: TestBench]:
                             -> ConnectedTestBenchView[TestBench[R]]:
         return ConnectedTestBenchView(self, plot_kwargs_by_name=plot_kwargs_by_name)
 
-class ConnectedTestBenchView[TB: TestBench]:
+class ConnectedTestBenchView[TB: TestBench = TestBench]:
     def __init__(self, connected_testbench: ConnectedTestBench[TB],
                  plot_kwargs_by_name: dict[str, dict[str,Any]]|None=None):
         self.ctb = connected_testbench
         self.plot_kwargs_by_name = plot_kwargs_by_name
+    def get_repeater[R:Result=Result](self: ConnectedTestBenchView[TestBench[R]], model: Model, override_mparams: ParamPatchLike = {}) -> Repeater[TestBench[R]]:
+        from compyct.simulation.repeater import Repeater
+        return self.ctb.get_repeater(model, override_mparams=override_mparams)
 
 type ConnectedTestBenchViewLike[TB: TestBench] = ConnectedTestBench[TB]|ConnectedTestBenchView[TB]

@@ -28,10 +28,16 @@ class StateStack[PS:ParamSchema]:
     def step_backward(self):
         self._current_index-=1
 
-    def get_state(self):
+    def get_patch(self) -> ParamPatch[PS]:
         if self._current_index<0:
             raise Exception("No states loaded yet")
-        return self._stack[self._current_index]
+        return self._stack[self._current_index].patch
+
+    def cache_result(self, tb_id: str, result: Result):
+        self._stack[self._current_index].results_by_tbid[tb_id] = result
+
+    def get_result(self, tb_id: str) -> Result|None:
+        return self._stack[self._current_index].results_by_tbid.get(tb_id)
 
 @dataclass
 class StackElement[PS:ParamSchema]:
