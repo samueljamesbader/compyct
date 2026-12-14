@@ -80,8 +80,12 @@ class ParamDef:
     """Runtime type accepted for values of this parameter."""
     lower: int|float|None = None
     """Optional lower bound."""
+    lower_inclusive: bool = True
+    """Whether a value equal to ``lower`` is allowed."""
     upper: int|float|None = None
     """Optional upper bound."""
+    upper_inclusive: bool = True
+    """Whether a value equal to ``upper`` is allowed."""
     exc: int|float|None = None
     """Optional excluded value."""
     category: str|None = None
@@ -183,16 +187,18 @@ class ParamSchema():
         Raises:
             UnknownParamError: If *param* is not in the schema.
             ParamTypeError: If *value* is not of the parameter's dtype.
-            ParamBoundsError: If *value* is below the lower or above the upper bound.
+            ParamBoundsError: If *value* lies outside the lower or upper bound
+                (a value equal to an exclusive bound counts as outside).
             ParamExcludedError: If *value* equals the parameter's excluded value.
 
         All of these are :class:`ValueError` subclasses.
 
         Example:
             >>> schema = ParamSchema("device", {
-            ...     "nf": {"default": 2, "dtype": int, "lower": 1, "upper": 8, "exc": 3}})
+            ...     "nf": {"default": 2, "dtype": int, "lower": 1, "upper": 8, "exc": 3},
+            ...     "r":  {"default": 1.0, "lower": 0.0, "lower_inclusive": False}})
             >>> schema.validate("nf", 4)
-            >>> for name, v in [("nf", "4"), ("nf", 0), ("nf", 9), ("nf", 3), ("zz", 4)]:
+            >>> for name, v in [("nf", "4"), ("nf", 0), ("nf", 9), ("nf", 3), ("zz", 4), ("r", 0.0)]:
             ...     try: schema.validate(name, v)
             ...     except ValueError as exc: print(type(exc).__name__)
             ParamTypeError
@@ -200,6 +206,11 @@ class ParamSchema():
             ParamBoundsError
             ParamExcludedError
             UnknownParamError
+            ParamBoundsError
+            >>> schema.validate("nf", 8)  # bounds are inclusive by default
+            >>> try: schema.validate("r", 0.0)
+            ... except ParamBoundsError as exc: print(exc)
+            Parameter r=0.0 is outside its bounds (0.0:inf)
         """
         if param not in self:
             raise UnknownParamError(f"Unknown parameter {param}")
@@ -208,11 +219,13 @@ class ParamSchema():
             raise ParamTypeError(f"Incorrect type for parameter {param}: "
                                  f"expected {pdef.dtype}, got {type(value)}")
         if isinstance(value, (float, int)):
-            # Bounds are treated as inclusive for now.
-            if pdef.lower is not None and value<pdef.lower:
-                raise ParamBoundsError(f"Parameter {param}={value!r} is below its lower bound {pdef.lower}")
-            if pdef.upper is not None and value>pdef.upper:
-                raise ParamBoundsError(f"Parameter {param}={value!r} is above its upper bound {pdef.upper}")
+            lo, hi = pdef.lower, pdef.upper
+            if (lo is not None and (value<lo if pdef.lower_inclusive else value<=lo)) or \
+               (hi is not None and (value>hi if pdef.upper_inclusive else value>=hi)):
+                interval = ("[" if lo is not None and pdef.lower_inclusive else "(") \
+                    + f"{'-inf' if lo is None else lo}:{'inf' if hi is None else hi}" \
+                    + ("]" if hi is not None and pdef.upper_inclusive else ")")
+                raise ParamBoundsError(f"Parameter {param}={value!r} is outside its bounds {interval}")
             if pdef.exc is not None and value==pdef.exc:
                 raise ParamExcludedError(f"Parameter {param} may not take the excluded value {pdef.exc}")
 

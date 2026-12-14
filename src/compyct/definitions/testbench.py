@@ -434,6 +434,11 @@ class ConnectedTestBench[TB: TestBench]:
         repeater = self.get_repeater(model, override_mparams=override_mparams)
         return repeater.run_analyses()
 
+    def as_view[R:Result](self: ConnectedTestBench[TestBench[R]],
+                          plot_kwargs_by_name: dict[str, dict[str,Any]]|None=None)\
+                            -> ConnectedTestBenchView[TestBench[R]]:
+        return ConnectedTestBenchView(self, plot_kwargs_by_name=plot_kwargs_by_name)
+
 class ConnectedTestBenchView[TB: TestBench]:
     def __init__(self, connected_testbench: ConnectedTestBench[TB],
                  plot_kwargs_by_name: dict[str, dict[str,Any]]|None=None):

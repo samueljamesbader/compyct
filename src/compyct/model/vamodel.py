@@ -198,8 +198,8 @@ class VaModelSource():
         """ Read information from OSDI and direct from Verilog-A for the module.
 
         For each parameter, this information will include the default value and bounds (and/or disallowed values),
-        keyed as 'default_expr', 'lower', 'upper', 'exc'.  Those are all strings, no parsing performed, as read from 
-        Verilog-A.  It will also include the place (ParamPlace), the type (int|float|str) and the description (str),
+        keyed as 'default_expr', 'lower', 'upper', 'exc'.  Those are all strings, no parsing performed, as read from
+        Verilog-A; alongside bounds are bools 'lower_inclusive' and 'upper_inclusive'.  It will also include the place (ParamPlace), the type (int|float|str) and the description (str),
         as read from the OSDI.
 
         If the file contains multiple modules, module_name must be specified to disambiguate.
@@ -227,13 +227,14 @@ class VaModelSource():
         for k,va_info_about_param in deft_bnds_dict.items():
             if k not in param_info:
                 raise Exception(f"Read parameter {k} from {vapath} but did not find it in OSDI")
-            param_info[k]|={k:v for k,v in va_info_about_param.items() if k in ['default_expr','lower','upper','exc']}
+            param_info[k]|={k:v for k,v in va_info_about_param.items()
+                            if k in ['default_expr','lower','upper','exc','lower_inclusive','upper_inclusive']}
         return module_name, param_info,\
             osdi_info_by_module[module_name]['terminals'], osdi_info_by_module[module_name]['osdi']
 
 
     @staticmethod
-    def read_info_from_cmc_va(vapath: PathLike, module_name:str|None = None) -> tuple[str,dict[str,dict[str,str]]]:
+    def read_info_from_cmc_va(vapath: PathLike, module_name:str|None = None) -> tuple[str,dict[str,dict[str,str|bool]]]:
         """ Read info directly from CMC-style Verilog-A that is not easily obtainable from OSDI.
 
         The parameter list and units and descriptions of parameters can be read unambiguously from
@@ -248,9 +249,10 @@ class VaModelSource():
 
         Returns:
             - the found module name (will match module_name if supplied and no exceptions raised)
-            - a dictionary of the default_expr and bounds for each parameter, each a string.  No parsing performed.
+            - a dictionary of the default_expr and bounds for each parameter, each a string (no parsing performed),
+              plus bools 'lower_inclusive'/'upper_inclusive' wherever bounds are given.
         """
-        pdict:dict[str,dict[str,str]]={}
+        pdict:dict[str,dict[str,str|bool]]={}
         with open(vapath,'r') as f:
             in_module = False
             found_modules = []
@@ -299,16 +301,20 @@ class VaModelSource():
                         # Strip whitespace from each field
                         fields=[x.strip() for x in fields]
 
+                        # Macro suffix (e.g. 'co' in MPRco) encodes the bounds style
+                        suffix=macro[3:]
                         match len(fields):
-                           case 4:
+                           case 4 if suffix in VaModelSource._CMC_IMPLIED_BOUNDS:
                                name,default,units,desc=fields
-                               pdict[name]={'default_expr':default}#,'units':units,'desc':desc}
-                           case 5:
+                               pdict[name]={'default_expr':default}|VaModelSource._CMC_IMPLIED_BOUNDS[suffix]
+                           case 5 if suffix=='ex':
                                name,default,units,exc,desc=fields
                                pdict[name]={'default_expr':default,'exc':exc}#,'units':units,'desc':desc}
-                           case 6:
+                           case 6 if suffix in VaModelSource._CMC_BRACKETS:
                                name,default,units,lower,upper,desc=fields
-                               pdict[name]={'default_expr':default,'lower':lower,'upper':upper}#,'units':units,'desc':desc}
+                               lower_inc,upper_inc=VaModelSource._CMC_BRACKETS[suffix]
+                               pdict[name]={'default_expr':default,'lower':lower,'upper':upper,
+                                            'lower_inclusive':lower_inc,'upper_inclusive':upper_inc}
                            case _: warnings.warn(f"Can't read following line from {vapath}:\n{l}")
 
             if (module_name is None):
@@ -323,30 +329,47 @@ class VaModelSource():
 
         return (module_name or found_modules[0]), pdict
 
+    _CMC_BRACKETS: dict[str,tuple[bool,bool]] = {
+        'cc': (True, True), 'co': (True, False), 'oc': (False, True), 'oo': (False, False)}
+    """(lower_inclusive, upper_inclusive) for 6-argument CMC macros, keyed by macro suffix."""
+
+    _CMC_IMPLIED_BOUNDS: dict[str,dict[str,str|bool]] = {
+        'nb': {},
+        'cz': {'lower': '0',  'upper': 'inf', 'lower_inclusive': True,  'upper_inclusive': False},
+        'oz': {'lower': '0',  'upper': 'inf', 'lower_inclusive': False, 'upper_inclusive': False},
+        'sw': {'lower': '0',  'upper': '1',   'lower_inclusive': True,  'upper_inclusive': True},
+        'ty': {'lower': '-1', 'upper': '1',   'lower_inclusive': True,  'upper_inclusive': True, 'exc': '0'},
+    }
+    """Bounds built into 4-argument CMC macros, keyed by macro suffix."""
+
     _VA_PARAMETER_DECL_RE = re.compile(
         r'parameter\s+(?:(?:real|integer|string)\s+)?(?P<name>\w+)\s*=\s*(?P<default>.+?)'
-        r'(?:\s+from\s*[\[\(]\s*(?P<lower>[^:]+?)\s*:\s*(?P<upper>[^\]\)]+?)\s*[\]\)])?'
+        r'(?:\s+from\s*(?P<lbr>[\[\(])\s*(?P<lower>[^:]+?)\s*:\s*(?P<upper>[^\]\)]+?)\s*(?P<ubr>[\]\)]))?'
         r'(?:\s+exclude\s+(?P<exc>[^;]+?))?\s*;')
 
     @classmethod
-    def _parse_va_parameter_decl(cls, stmt: str) -> tuple[str, dict[str,str]]|None:
+    def _parse_va_parameter_decl(cls, stmt: str) -> tuple[str, dict[str,str|bool]]|None:
         """Parse a plain (non-macro) Verilog-A parameter declaration statement.
 
-        Attributes are ignored. Bounds are kept as strings, like those read from CMC macros.
+        Attributes are ignored. Bounds are kept as strings, like those read from CMC macros,
+        and whether each is inclusive is read from its bracket.
         Returns None if the statement isn't a single-parameter declaration this can read.
 
         >>> VaModelSource._parse_va_parameter_decl('parameter integer mode = 0 from [0:1];')
-        ('mode', {'default_expr': '0', 'lower': '0', 'upper': '1'})
+        ('mode', {'default_expr': '0', 'lower': '0', 'upper': '1', 'lower_inclusive': True, 'upper_inclusive': True})
         >>> VaModelSource._parse_va_parameter_decl('(*desc="x"*) parameter real r = 1k from (0:inf) exclude 5;')
-        ('r', {'default_expr': '1k', 'lower': '0', 'upper': 'inf', 'exc': '5'})
+        ('r', {'default_expr': '1k', 'lower': '0', 'upper': 'inf', 'exc': '5', 'lower_inclusive': False, 'upper_inclusive': False})
         >>> VaModelSource._parse_va_parameter_decl('parameter real a = 1, b = 2;') is None
         True
         """
         stmt = re.sub(r'\(\*.*?\*\)', '', stmt).strip()
         if not (m := cls._VA_PARAMETER_DECL_RE.fullmatch(stmt)) or ',' in m['default']:
             return None
-        return m['name'], {'default_expr': m['default']}\
+        info: dict[str,str|bool] = {'default_expr': m['default']}\
             | {k: m[k] for k in ('lower', 'upper', 'exc') if m[k] is not None}
+        if m['lbr'] is not None:
+            info |= {'lower_inclusive': m['lbr'] == '[', 'upper_inclusive': m['ubr'] == ']'}
+        return m['name'], info
 
     #@staticmethod
     #def read_paramschema_yaml(yamlfile:str|PathLike|dict, pre_pdict: dict|None = None,
