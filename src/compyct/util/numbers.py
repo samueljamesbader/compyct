@@ -3,7 +3,7 @@ from typing import Literal
 
 DEFAULT_TEMP_C: float = 27
 
-def strnum2flt(strnum: str | float, flavor: Literal['spice', 'spectre'] | None = None) -> float:
+def strnum2flt(strnum: str | float, flavor: Literal['spice', 'spectre', 'veriloga'] | None = None) -> float:
     """Convert a numeric string with an optional SI-prefix suffix to a float.
 
     Plain numbers (anything ``float()`` accepts) are returned directly.  Otherwise the
@@ -58,7 +58,7 @@ def strnum2flt(strnum: str | float, flavor: Literal['spice', 'spectre'] | None =
 
         # Handle M/meg ambiguity
         if strnum[-1]=="M":
-            if flavor=='spectre': pass
+            if flavor in ('spectre', 'veriloga'): pass
             elif flavor=='spice': strnum=strnum[:-1]+'m'
             else:
                 raise ValueError(f"Asked to convert {strnum} but "\
@@ -73,9 +73,9 @@ def strnum2flt(strnum: str | float, flavor: Literal['spice', 'spectre'] | None =
         # Convert
         return fpart*\
             {'a':1e-18,'f':1e-15,'p':1e-12,'n':1e-9,
-             'u':1e-6,'m':1e-3,'k':1e3,'M':1e6,'g':1e9}[strnum[-1]]
+             'u':1e-6,'m':1e-3,'k':1e3,'M':1e6,'g':1e9,'t':1e12}[strnum[-1]]
 
-def flt2strnum(flt: float|str, flavor: Literal['spice', 'spectre'] | None = None) -> str:
+def flt2strnum(flt: float|str, flavor: Literal['spice', 'spectre', 'veriloga'] | None = None) -> str:
     """Format a number as a string with an SI-prefix suffix.
 
     Picks the largest SI prefix (``p`` to ``G``, i.e. 1e-12 to 1e9) that does not
@@ -139,7 +139,7 @@ def flt2strnum(flt: float|str, flavor: Literal['spice', 'spectre'] | None = None
     if (flavor is None) and ord==6: ord=3
 
     # Add Si factor
-    if flavor=='spectre':
+    if flavor in ('spectre', 'veriloga'):
         si={-12:'p',-9:'n',-6:'u',-3:'m',0:'',3:'k',6:'M',9:'G'}[ord]
     elif flavor in ['spice',None]:
         si={-12:'p',-9:'n',-6:'u',-3:'m',0:'',3:'k',6:'meg',9:'G'}[ord]
