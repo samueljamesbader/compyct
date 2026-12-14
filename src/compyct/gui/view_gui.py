@@ -1,14 +1,17 @@
 """Qt window for a FittingView: model parameters on the left, testbench plots in tabs."""
+import logging
 from typing import TYPE_CHECKING, Any
 
 from matplotlib.backends.backend_qt import NavigationToolbar2QT
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
-from PySide6.QtCore import QSignalBlocker, QSize, Qt, Signal
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QLineEdit, QMainWindow, QScrollArea, QSplitter, QTabWidget,
-                               QToolBar, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, QGroupBox,
+                               QHBoxLayout, QLabel, QLineEdit, QMainWindow, QScrollArea,
+                               QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget)
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from compyct.definitions.param_schema import ParamPatch, ParamSchema
@@ -327,15 +330,19 @@ class FittingViewGUI(QMainWindow):
         for tab_name, tb_ids in view.tab_contents.items():
             flow = self.plot_flows[tab_name] = PlotFlow()
             for tb_id in tb_ids:
-                self.updaters[(tab_name, tb_id)] = _add_testbench_plots(flow, view.testbenches[tb_id])
+                updater = _add_testbench_plots(flow, view.testbenches[tb_id])
+                updater.update(result_ref=view.get_reference_result(tb_id))
+                self.updaters[(tab_name, tb_id)] = updater
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             # Always on, so the scrollbar appearing doesn't narrow the flow and reflow it again
             scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
             scroll.setWidget(flow)
             self.tabs.addTab(scroll, tab_name or 'Plots')
+        self._stale_tabs: set[str] = set(view.tab_contents)
+        """Tabs whose plots don't show the current parameters yet."""
+        self._show_suggested()
         self.tabs.currentChanged.connect(self._on_tab_changed)
-        self._on_tab_changed(self.tabs.currentIndex())
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(self.param_panel)
@@ -345,17 +352,23 @@ class FittingViewGUI(QMainWindow):
         splitter.setSizes([320, 1080])
         self.setCentralWidget(splitter)
         self.resize(1400, 900)
+        # Once the window is up, rather than delaying its appearance
+        QTimer.singleShot(0, self.refresh_plots)
 
     @property
     def current_tab(self) -> str:
         return list(self.view.tab_contents)[self.tabs.currentIndex()]
 
-    def _on_tab_changed(self, index: int) -> None:
-        if index < 0:
-            return
+    def _show_suggested(self) -> None:
         tab = self.current_tab
         self.param_panel.set_suggested(self.view.suggested_params_by_tab.get(tab, []),
                                        self._suggested_only.get(tab, True))
+
+    def _on_tab_changed(self, index: int) -> None:
+        if index < 0:
+            return
+        self._show_suggested()
+        self.refresh_plots()
 
     def _on_param_edited(self, param: str, value: float|int|str) -> None:
         try: patch = self.view.change_param(param, value)
@@ -363,3 +376,38 @@ class FittingViewGUI(QMainWindow):
             self.param_panel.mark_invalid(param, f"Rejected: {e}"); return
         else:
             self.param_panel.set_values(patch)
+            self.mark_plots_stale()
+            self.refresh_plots()
+
+    def mark_plots_stale(self) -> None:
+        """Note that every tab's plots are out of date, e.g. after the parameters change."""
+        self._stale_tabs = set(self.view.tab_contents)
+
+    def refresh_plots(self) -> None:
+        """If the current tab's plots are out of date, get its results from the view (one
+        testbench at a time, so one failure doesn't stop the rest) and draw them.  A failed
+        testbench's main curves are cleared, and its error shown in the status bar."""
+        tab = self.current_tab
+        if tab not in self._stale_tabs:
+            return
+        tb_ids = self.view.tab_contents[tab]
+        errors: list[str] = []
+        self.statusBar().showMessage(f"Simulating {len(tb_ids)} testbench(es)...")
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        QApplication.processEvents()  # show the message and cursor before blocking
+        try:
+            for tb_id in tb_ids:
+                try:
+                    result = self.view.get_results([tb_id])[tb_id]
+                except Exception as e:
+                    logger.exception(f"Simulating {tb_id!r} failed")
+                    errors.append(f"{tb_id}: {e}")
+                    result = None
+                self.updaters[(tab, tb_id)].update(result_main=result)
+        finally:
+            QApplication.restoreOverrideCursor()
+        self._stale_tabs.discard(tab)
+        if errors:
+            self.statusBar().showMessage("Failed: " + "; ".join(errors))
+        else:
+            self.statusBar().clearMessage()

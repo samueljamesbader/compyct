@@ -139,8 +139,8 @@ class VaModel[PS: ParamSchema](Model[PS]):
         
 
 
-from compyct.definitions.testbench import Model, XtorParamSchema
-class XtorVaModel[PS: XtorParamSchema = XtorParamSchema](VaModel[PS]):
+from compyct.definitions.testbench import Model, XtorParamSchema, XtorModel
+class XtorVaModel[PS: XtorParamSchema = XtorParamSchema](VaModel[PS],XtorModel[PS]):
     """VaModel, but type-annotated for XtorParamSchema"""
     @classmethod
     def from_va_file(cls, vapath: Path, ps_yaml: YAMLLike|None = None,

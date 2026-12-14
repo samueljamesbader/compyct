@@ -9,6 +9,7 @@ from compyct.definitions.testbench import \
 if TYPE_CHECKING:
     from compyct.proj_man.project import Project
     from compyct.gui.view_gui import FittingViewGUI
+    from compyct.definitions.testbench import Result
 
 
 class FittingView():
@@ -20,7 +21,8 @@ class FittingView():
                  testbenches: Mapping[str, ConnectedTestBenchViewLike],
                  tab_contents: Mapping[str, list[str]]|None = None,
                  suggested_params_by_tab: Mapping[str, list[str]]|None = None,
-                 parameter_limiter: list[str]|None = None): ...
+                 parameter_limiter: list[str]|None = None,
+                 reference_results: Mapping[str, Result]|None = None): ...
 
     @overload # Provide a project, model must be a str (model_id).
     def __init__(self, model: str,
@@ -28,6 +30,7 @@ class FittingView():
                  tab_contents: Mapping[str, list[str]]|None = None,
                  suggested_params_by_tab: Mapping[str, list[str]]|None = None,
                  parameter_limiter: list[str]|None = None,
+                 reference_results: Mapping[str, Result]|None = None,
                  *, project: Project): ...
 
     def __init__(self, model: Model|str,
@@ -35,6 +38,7 @@ class FittingView():
                  tab_contents: Mapping[str, list[str]]|None = None,
                  suggested_params_by_tab: Mapping[str, list[str]]|None = None,
                  parameter_limiter: list[str]|None = None,
+                 reference_results: Mapping[str, Result]|None = None,
                  project: Project|None = None):
         """
         Args:
@@ -43,6 +47,8 @@ class FittingView():
                 several tabs, or none.  None for one tab (named SINGLE_TAB) with every testbench.
             suggested_params_by_tab: Parameters to suggest when fitting in each tab.
             parameter_limiter: The model parameters to offer for fitting; None for all.
+            reference_results: Reference results (e.g. measurements) to fit to, keyed by
+                tb_id; any subset of the testbenches.
         """
 
         self.project = project
@@ -93,6 +99,10 @@ class FittingView():
                 raise ValueError(f"Tab {tab!r} lists unknown testbench ids {unknown}")
         self.tab_contents: Mapping[str, list[str]] = tab_contents
         self.suggested_params_by_tab: Mapping[str, list[str]] = suggested_params_by_tab or {}
+        reference_results = reference_results or {}
+        if unknown := [t for t in reference_results if t not in testbenches]:
+            raise ValueError(f"reference_results has unknown testbench ids {unknown}")
+        self._reference_results: Mapping[str, Result] = reference_results
             
         self._repeaters = None
 
@@ -108,6 +118,10 @@ class FittingView():
         patch = self.state.get_patch().with_updates({param: value}) # validates
         self.state.add_state(patch)
         return patch
+
+    def get_reference_result(self, tb_id: str) -> Result|None:
+        """The reference result of a testbench, or None if it has none."""
+        return self._reference_results.get(tb_id)
 
     def get_current_patch(self): return self.state.get_patch()
 
@@ -152,23 +166,26 @@ if __name__ == "__main__":
 
     from compyct.testbenches.dc_iv import DCIdVg, DCIdVd
     from compyct.definitions.sweep import RectangularSweepPlan
-    dcidvg=DCIdVg("IdVg",RectangularSweepPlan(slice(0, 1,.1),[.05,1])).with_DUT(dut)
-    dcidvg100=DCIdVg("HT IdVg",RectangularSweepPlan(slice(0, 1,.1),[.05,1]),temp_C=100).with_DUT(dut)
-    dcidvd=DCIdVd("IdVd",RectangularSweepPlan(slice(0, 1,.1),[.05,1])).with_DUT(dut)\
-        .as_view({'ID_lin':{}})
+    dcidvg=DCIdVg("IdVg",RectangularSweepPlan(slice(0, 1,.1),[.05,1])).with_DUT(dut).as_view()
+    dcidvg100=DCIdVg("HT IdVg",RectangularSweepPlan(slice(0, 1,.1),[.05,1]),temp_C=100).with_DUT(dut).as_view()
+    dcidvd=DCIdVd("IdVd",RectangularSweepPlan(slice(0, 1,.1),[.05,1])).with_DUT(dut).as_view({'ID_lin':{}})
 
     from compyct.testbenches.noise import XtorIDriveNoiseFigureTB
     from compyct.definitions.sweep import Sweep1D
+    from compyct.definitions.testbench import ConnectedTestBench, ConnectedTestBenchView, TestBench, Result
     
     tb_nf = XtorIDriveNoiseFigureTB(name="nf_idrive", freq_sweep=Sweep1D(slice(4e9,1e11,3e9)),
                                     vg_bounds=(-.5, 1.5),
                                     sweep_plan=RectangularSweepPlan([5,10,25,],
                                             [.5, 1], names=('drain_current','drain')),
-                                    normalized_current=True).with_DUT(dut)
+                                    normalized_current=True).with_DUT(dut).as_view()
+    tbs:dict[str,ConnectedTestBenchView[TestBench]]={'IdVg': dcidvg, 'HT IdVg': dcidvg100, 'IdVd': dcidvd, 'nf_idrive': tb_nf}
+    reference_results={tb_id:tb.ctb.run_isolated_sim(model,nf_patch|{'rg':30}) for tb_id,tb in tbs.items()}
 
     fv=FittingView(model=model,
-                testbenches={'IdVg': dcidvg, 'HT IdVg': dcidvg100, 'IdVd': dcidvd, 'nf_idrive': tb_nf},
+                testbenches=tbs,
                 tab_contents={'dc': ['IdVg', 'HT IdVg', 'IdVd'], 'noise': ['nf_idrive']},
-                suggested_params_by_tab={'dc': ['cg', 'u0', 'vs', 'vt0'], 'noise': ['fnscale']})
+                suggested_params_by_tab={'dc': ['cg', 'u0', 'vs', 'vt0'], 'noise': ['fnscale','rg','gamma']},
+                reference_results=reference_results)
     
     fv.gui()
