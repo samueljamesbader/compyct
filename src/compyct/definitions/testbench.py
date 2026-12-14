@@ -269,7 +269,7 @@ class TestBench[R: Result]:
         self.name:str = name
         self.embedding = embedding
 
-    def with_DUT(self, dut: DUT) -> ConnectedTestBench:
+    def with_DUT(self:TestBench[R], dut: DUT) -> ConnectedTestBench[TestBench[R]]:
         return ConnectedTestBench(self, dut)
 
     @classmethod

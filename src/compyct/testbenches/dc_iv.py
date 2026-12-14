@@ -23,7 +23,7 @@ class DCSweepTBResult(Result, kw_only=True):
     outer: str
     temp_C: float
 
-class DCSweepTB(TestBench[DCSweepTBResult]):
+class DCSweepTB[R:DCSweepTBResult=DCSweepTBResult](TestBench[R]):
     inner: str
     outer: str
 
@@ -144,7 +144,7 @@ class DCSweepTB(TestBench[DCSweepTBResult]):
             yield PlotSeries('ID_log', outer_val, r[xkey], np.abs(r[ykey]), label)
 
 
-class DCIdVg(DCSweepTB):
+class DCIdVg[R:DCSweepTBResult=DCSweepTBResult](DCSweepTB[R]):
     DEFAULT_MAPPING = {'g':'gate', 'd':'drain', 'b':'gnd', 's':'gnd'}
     inner = 'gate'
     outer = 'drain'
@@ -155,7 +155,7 @@ class DCIdVg(DCSweepTB):
         super().__init__(name=name, sweep_plan=sweep_plan, biases=biases,
                          sign = (-1 if pol=='p' else 1), temp_C=temp_C)
 
-class DCIdVd(DCSweepTB):
+class DCIdVd[R:DCSweepTBResult=DCSweepTBResult](DCSweepTB[R]):
     DEFAULT_MAPPING = {'g':'gate', 'd':'drain', 'b':'gnd', 's':'gnd'}
     inner = 'drain'
     outer = 'gate'
