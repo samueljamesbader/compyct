@@ -1,0 +1,149 @@
+from typing import TYPE_CHECKING, overload
+    
+from typing import Mapping
+from compyct.definitions.testbench import \
+    ConnectedTestBench, ConnectedTestBenchView, ConnectedTestBenchViewLike, Model
+
+
+
+if TYPE_CHECKING:
+    from compyct.proj_man.project import Project
+    from compyct.gui.view_gui import FittingViewGUI
+
+
+class FittingView():
+
+    @overload # Provide no project, model must be a Model instance. Multiple tabs.
+    def __init__(self, model: Model,
+                 testbenches_by_tab: Mapping[str,Mapping[str, ConnectedTestBenchViewLike]],
+                 suggested_params_by_tab: dict[str, list[str]]|None=None,
+                 parameter_limiter: list[str]|None = None): ...
+    
+    @overload # Provide no project, model must be a Model instance. Single tab.
+    def __init__(self, model: Model,
+                 testbenches_by_tab: Mapping[str, ConnectedTestBenchViewLike],
+                 suggested_params_by_tab: list[str]|None=None,
+                 parameter_limiter: list[str]|None = None): ...
+    
+    @overload # Provide a project, model must be a str (model_id). Multiple tabs.
+    def __init__(self, model: str,
+                 testbenches_by_tab: Mapping[str,Mapping[str, ConnectedTestBenchViewLike]],
+                 suggested_params_by_tab: dict[str, list[str]]={},
+                 parameter_limiter: list[str]|None = None,
+                 project: Project = None): ... # type: ignore
+    @overload # Provide a project, model must be a str (model_id). Single tab.
+    def __init__(self, model: str,
+                 testbenches_by_tab: Mapping[str, ConnectedTestBenchViewLike],
+                 suggested_params_by_tab: list[str]|None=None,
+                 parameter_limiter: list[str]|None = None,
+                 project: Project = None): ... # type: ignore
+    
+    def __init__(self, model: Model|str,
+                 testbenches_by_tab: Mapping[str,Mapping[str, ConnectedTestBenchViewLike]]|Mapping[str, ConnectedTestBenchViewLike],
+                 suggested_params_by_tab: dict[str, list[str]]|list[str]|None= None,
+                 parameter_limiter: list[str]|None = None,
+                 project: Project|None = None):
+        if project is not None:
+            assert isinstance(model,str), "Provide model_id (str) to FittingView when using project."
+            self.model_id = model
+            self.model=project.get_model(model)
+            from compyct.proj_man.project import ProjectModelParamSaver
+            self.saver = ProjectModelParamSaver(project, self.model_id)
+            self.state = project.get_state(self.model_id)
+        else:
+            assert isinstance(model, Model), "Can't reference model_id when not using project."
+            self.model_id = model.model_name
+            self.model=model
+            from compyct.definitions.testbench import ConnectedTestBench, ConnectedTestBenchView
+            from compyct.proj_man.project import StandaloneModelParamSaver
+            from compyct.proj_man.state import StateStack
+            self.saver = StandaloneModelParamSaver(self.model.param_schema)
+            self.state = StateStack(self.model.param_schema)
+            # TODO: this should really start with an EMPTY patch like commented out below
+            # But because parameters cannot be "un"-altered to "default state $param_given=0"
+            # in VACASK, that means we'd never be able to "go backward" once we've changed a
+            # parameter from its default state.  This requires a fix to OpenVAF *and* VACASK.
+            # so for now just to keep moving, we'll just have VaModel silently ignore parameters
+            # with non-literal defaults or parameters that involve $param_given when building its
+            # ParamSchema, and we'll load in all the default parameters from the ParamSchema
+            self.state.add_state(patch=self.model.param_schema.get_defaults_patch())
+            #self.state.add_state(patch=self.model.param_schema.mpp_())
+
+        if isinstance(testbenches_by_tab, Mapping)\
+            and all(isinstance(v, (ConnectedTestBenchView,ConnectedTestBench)) for v in testbenches_by_tab.values()):
+            self.testbenches_by_tab: Mapping[str,Mapping[str, ConnectedTestBenchViewLike]]\
+                = {'': testbenches_by_tab} # type: ignore
+        else:
+            self.testbenches_by_tab = testbenches_by_tab # type: ignore
+        if suggested_params_by_tab is None:
+            self.suggested_params_by_tab = {}
+        elif isinstance(suggested_params_by_tab, list):
+            self.suggested_params_by_tab = {'': suggested_params_by_tab}
+        else:
+            self.suggested_params_by_tab = suggested_params_by_tab
+        # Instance parameters belong to each testbench's DUT, so only model parameters are shown
+        ps = self.model.param_schema
+        self.parameter_limiter = parameter_limiter or list(ps.get_model_params())
+        for param in self.parameter_limiter:
+            if param not in ps.get_model_params():
+                raise ValueError(f"Parameter {param} is not in the model's parameter schema.")
+        self.project = project
+
+    def change_param(self, param: str, value: float|int|str):
+        patch = self.state.get_state().patch.with_updates({param: value}) # validates
+        self.state.add_state(patch)
+        return patch
+
+    def get_current_patch(self): return self.state.get_state().patch
+
+    def get_results(self, testbenches: list[str]):
+        raise NotImplementedError()
+
+    def gui(self) -> FittingViewGUI:
+        """Open a window on this view.
+
+        Inside a running Qt application, shows the window and returns it.  Standalone (no
+        QApplication yet), creates the application and runs it until the window is closed.
+        """
+        from PySide6.QtWidgets import QApplication
+        from compyct.gui.view_gui import FittingViewGUI
+        app = QApplication.instance()
+        standalone = app is None
+        if standalone:
+            app = QApplication([])
+        window = FittingViewGUI(self)
+        window.show()
+        if standalone:
+            app.exec()  # type: ignore[union-attr]
+        return window
+
+if __name__ == "__main__":
+    import dotenv
+    dotenv.load_dotenv()
+
+    from compyct.examples.trivial_xtor_defs import get_trivial_xtor_model
+    model = get_trivial_xtor_model()
+    dut = model.get_dut({'w':50e-6})
+    nf_patch = {'rg': 40.0, 'fnscale': 1e-14,'cgd0': 10e-15, 'gamma': 1.0}
+
+    from compyct.testbenches.dc_iv import DCIdVg, DCIdVd
+    from compyct.definitions.sweep import RectangularSweepPlan
+    dcidvg=DCIdVg("IdVg",RectangularSweepPlan(slice(0, 1,.1),[.05,1])).with_DUT(dut)
+    dcidvg100=DCIdVg("HT IdVg",RectangularSweepPlan(slice(0, 1,.1),[.05,1]),temp_C=100).with_DUT(dut)
+    dcidvd=DCIdVd("IdVd",RectangularSweepPlan(slice(0, 1,.1),[.05,1])).with_DUT(dut)\
+        .as_view({'ID_lin':{}})
+
+    from compyct.testbenches.noise import XtorIDriveNoiseFigureTB
+    from compyct.definitions.sweep import Sweep1D
+    
+    tb_nf = XtorIDriveNoiseFigureTB(name="nf_idrive", freq_sweep=Sweep1D(slice(4e9,1e11,3e9)),
+                                    vg_bounds=(-.5, 1.5),
+                                    sweep_plan=RectangularSweepPlan([5,10,25,],
+                                            [.5, 1], names=('drain_current','drain')),
+                                    normalized_current=True).with_DUT(dut)
+
+    fv=FittingView(model=model,
+                testbenches_by_tab={'dc':{'IdVg': dcidvg, 'HT IdVg': dcidvg100, 'IdVd': dcidvd}, 'noise':{'nf_idrive': tb_nf}},
+                suggested_params_by_tab={'dc': ['cg', 'u0', 'vs', 'vt0'], 'noise': ['fnscale']})
+    
+    fv.gui()
