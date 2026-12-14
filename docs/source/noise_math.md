@@ -105,11 +105,17 @@ $$N = R_n G_{opt} ,$$
 Since
 $G_{opt} \ge |G_c|$, $4N / (F_{min} - 1) = 2 G_{opt} / (G_c + G_{opt}) \ge 1$.
 
-A degenerate case: if $e$ and $i$ are fully correlated ($G_u = 0$) and
-$G_c = 0$, as for a device whose only noise is at its output and whose input
-admittance is purely reactive, then $G_{opt} = 0$ and $F_{min} = 1$. Computed
-from simulation, $G_u$ is then a difference of nearly equal numbers, and
-roundoff can make it slightly negative and $G_{opt}$ NaN.
+A degenerate case: if $e$ and $i$ are fully correlated ($G_u = 0$), as for a
+device whose only noise is at its output, then $G_{opt} = |G_c|$, and if the
+input admittance is nearly lossless ($G_c \approx 0$), $F_{min} \approx 1$. Computed from
+simulation, $G_u$ is then a difference of nearly equal numbers, about
+$|Y_c|^2 R_n$ each, so roundoff can dominate both it and $G_c^2$. Since
+physically $G_u \ge 0$, this code clips it at 0: roundoff that makes it negative
+then leaves $G_{opt} = |G_c|$ exact, but roundoff that makes it positive still
+inflates $G_{opt}$, to about $\sqrt{\epsilon}\,|Y_c|$ for a relative error
+$\epsilon$ in the correlations. The absolute error in $F_{min}$ is then about
+$2 R_n \sqrt{\epsilon}\,|Y_c|$, which is negligible in practice but can be
+large relative to $F_{min} - 1$ when that is tiny. 
 
 ## Extracting the correlations
 

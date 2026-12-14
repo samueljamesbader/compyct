@@ -48,15 +48,14 @@ def noise_params_from_abcd_noise(Sv: ArrayLike, Si: ArrayLike, C: ArrayLike)\
     Returns:
         ``{'NFmin': ..., 'Rn': ..., 'Gopt': ..., 'Bopt': ..., 'N': ...}``: the minimum noise
         figure [dB], noise resistance [Ohm], optimum source conductance and susceptance [S], and
-        Lange's invariant ``N = Rn*Gopt``.  Gopt can be NaN in the degenerate case described in
-        docs/source/noise_math.md.
+        Lange's invariant ``N = Rn*Gopt``.
     """
     import numpy as np
     from scipy.constants import Boltzmann as kb
     Sv, Si, C = np.asarray(Sv, dtype=float), np.asarray(Si, dtype=float), np.asarray(C, dtype=complex)
     Yc = np.conj(C)/Sv
     Rn = Sv/(4*kb*T0)
-    Gu = (Si - np.abs(Yc)**2*Sv)/(4*kb*T0)
+    Gu = np.clip(  (Si - np.abs(Yc)**2*Sv)/(4*kb*T0)  , 0, None)
     Gopt = np.sqrt(Gu/Rn + Yc.real**2)
     Fmin = 1 + 2*Rn*(Yc.real + Gopt)
     return {'NFmin': 10*np.log10(Fmin), 'Rn': Rn, 'Gopt': Gopt, 'Bopt': -Yc.imag, 'N': Rn*Gopt}
